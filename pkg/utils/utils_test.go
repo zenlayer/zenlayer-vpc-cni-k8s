@@ -28,7 +28,7 @@ func TestJSONStr(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		input interface{}
+		input any
 		want  string
 	}{
 		{name: "nil", input: nil, want: "null"},

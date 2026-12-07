@@ -233,7 +233,7 @@ func (k *k8sManager) serviceCidrFromAPIServer() (*zecTypes.IPNetSet, error) {
 	}
 
 	parsed := &zecTypes.IPNetSet{}
-	for _, cidr := range strings.Split(svcStr, ",") {
+	for cidr := range strings.SplitSeq(svcStr, ",") {
 		parsed.SetIPNet(strings.TrimSpace(cidr))
 	}
 	if parsed.IPv4 == nil && parsed.IPv6 == nil {
@@ -339,7 +339,7 @@ func (k *k8sManager) RecordPodEvent(podName, podNamespace, eventType, reason, me
 }
 
 func (k *k8sManager) initLocalPodInformer(ctx context.Context) {
-	defer runtime.HandleCrash(func(r interface{}) {
+	defer runtime.HandleCrash(func(r any) {
 		log.Error(r)
 	})
 
@@ -367,7 +367,7 @@ func (k *k8sManager) initLocalPodInformer(ctx context.Context) {
 }
 
 func (k *k8sManager) initConfigMapInformer(ctx context.Context) {
-	defer runtime.HandleCrash(func(r interface{}) {
+	defer runtime.HandleCrash(func(r any) {
 		log.Error(r)
 	})
 

@@ -57,12 +57,10 @@ func TestStopWorkerOnceSurvivesASecondCall(t *testing.T) {
 func TestStopWorkerOnceIsSafeConcurrently(t *testing.T) {
 	e := newTestENI("eni-1")
 	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 16 {
+		wg.Go(func() {
 			e.stopWorkerOnce()
-		}()
+		})
 	}
 	wg.Wait()
 	if !workerStopped(e) {

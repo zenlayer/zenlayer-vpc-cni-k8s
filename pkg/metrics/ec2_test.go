@@ -31,10 +31,10 @@ func (s stubEC2) AssignPrivateIpAddress(string, []string, int) (*zecApi.BatchAss
 func (s stubEC2) UnAssignPrivateIpAddress(string, []string) (*zecApi.UnassignNetworkInterfaceIpv4Response, error) {
 	return nil, s.err
 }
-func (s stubEC2) AssignIpv6Addresses(string, []string, int) (interface{}, error) {
+func (s stubEC2) AssignIpv6Addresses(string, []string, int) (any, error) {
 	return nil, s.err
 }
-func (s stubEC2) UnassignIpv6Addresses(string, []string) (interface{}, error) {
+func (s stubEC2) UnassignIpv6Addresses(string, []string) (any, error) {
 	return nil, s.err
 }
 func (s stubEC2) AssignNetworkInterfaceIpv6(string, ec2.IPv6Billing) (*zecApi.AssignNetworkInterfaceIpv6Response, error) {

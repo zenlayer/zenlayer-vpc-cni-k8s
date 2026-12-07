@@ -40,7 +40,7 @@ func TestBackoffGrowsAndStopsAtTheMaximum(t *testing.T) {
 
 	prev := p.backoff
 	// Enough rounds to pass the cap several times over from the default.
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		p.backoffCallFactory()
 		if p.backoff > maxPoolBackoffPeriod {
 			t.Fatalf("round %d: backoff = %v, above the maximum %v", i, p.backoff, maxPoolBackoffPeriod)

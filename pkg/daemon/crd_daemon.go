@@ -105,8 +105,11 @@ func identityClaim(md *helper.ZecAPIImpl, node *corev1.Node) (v1alpha1.IdentityC
 // It returns once the controlplane has verified the node, so the CNI
 // configuration -- written after this -- is never published on a node that
 // cannot get addresses.
+//
+// records lists the stored pod records; GC reads it to tell which pod used an
+// address on an interface the platform removed (see crdVanishedHooks).
 func newCRDResourceManager(ctx context.Context, cfg *config.Config, k8sSvc k8s.K8sService, nodeName string,
-	allocated map[string]zecTypes.NetResourceAllocated) (*eniIPResourceManager, *crdLimit, error) {
+	allocated map[string]zecTypes.NetResourceAllocated, records func() ([]*zecTypes.Pod, error)) (*eniIPResourceManager, *crdLimit, error) {
 	stack := types.IPStack(cfg.IPStack)
 
 	restCfg, err := rest.InClusterConfig()
@@ -267,31 +270,8 @@ func newCRDResourceManager(ctx context.Context, cfg *config.Config, k8sSvc k8s.K
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		// A stored record whose address this node already gave back is not
-		// the pool's; one on an interface status does not report is retired,
-		// so its addresses are never adopted if the interface comes back.
-		kept := map[string]zecTypes.NetResourceAllocated{}
-		recordedV4 := map[string]bool{}
-		for k, item := range allocated {
-			ri := item.Resource.GetResourceItem()
-			switch {
-			case f.releasing[ri.IPv4]:
-				log.Warnf("Stored record of %s names %s, which this node already gave back; dropping it", item.Owner, ri.IPv4)
-				continue
-			case statusENI(&f.status, ri.ENIId) == nil || f.enis[ri.ENIId] == nil:
-				log.Warnf("Stored record of %s is on interface %s, which is not reported for this node; retiring %s",
-					item.Owner, ri.ENIId, ri.IPv4)
-				if ri.IPv4 != "" {
-					f.retired[ri.IPv4] = true
-				}
-				if v6 := net.ParseIP(ri.IPv6); v6 != nil {
-					f.retiredV6[ri.ENIId] = append(f.retiredV6[ri.ENIId], v6)
-				}
-				continue
-			}
-			kept[k] = item
-			recordedV4[ri.IPv4] = true
-		}
+		now := time.Now()
+		kept, recordedV4 := f.sortStoredLocked(allocated, now)
 		for id, e := range f.enis {
 			es := statusENI(&f.status, id)
 			if es == nil {
@@ -301,7 +281,7 @@ func newCRDResourceManager(ctx context.Context, cfg *config.Config, k8sSvc k8s.K
 			for _, a := range es.IPv4 {
 				ip := net.ParseIP(a.IP)
 				_, unsettled := f.unsettled[a.IP]
-				if ip == nil || a.Owner != "" || f.releasing[a.IP] || unsettled || f.retired[a.IP] ||
+				if ip == nil || a.Owner != "" || f.releasing[a.IP] || unsettled || f.isRetiredLocked(a.IP) ||
 					a.IP == f.metaPrimaryV4[id] || ip.Equal(e.PrimaryIP.IPv4) {
 					continue
 				}
@@ -309,14 +289,8 @@ func newCRDResourceManager(ctx context.Context, cfg *config.Config, k8sSvc k8s.K
 			}
 			if stack.EnableIPv6() && e.IPv6Net == nil {
 				// No prefix: nothing new can be paired here; seed the records
-				// only. A live pod's address without a record must still never
-				// be adopted as free once the prefix arrives: retire it.
-				for _, ip := range v4s {
-					if owner, live := livePodByIP[ip.String()]; live && !recordedV4[ip.String()] {
-						log.Warnf("Address %s on %s is used by %s but has no stored record; retiring it", ip, id, owner)
-						f.retired[ip.String()] = true
-					}
-				}
+				// only.
+				f.retireUnrecordedLocked(id, v4s, recordedV4, livePodByIP, livePodV6, now)
 				v4s = nil
 			}
 			if es.State == v1alpha1.ENIStateExcluded && es.Primary {
@@ -354,6 +328,11 @@ func newCRDResourceManager(ctx context.Context, cfg *config.Config, k8sSvc k8s.K
 		}
 	}
 	f.setCallbacks(onScaler, limit.NotifyWatcher)
+	f.setVanishedHooks(crdVanishedHooks{
+		addrUsers:  crdAddrUsers(records, k8sSvc.ListLocalCachedPods),
+		podHolds:   func(owner string, offline bool) (podHold, error) { return podHoldOf(k8sSvc, owner, offline) },
+		onVanished: reportVanished(k8sSvc),
+	})
 	// A scaler or capacity change that arrived while the pool was being
 	// built found no callback, and later statuses compare equal to it:
 	// apply the current state once now.

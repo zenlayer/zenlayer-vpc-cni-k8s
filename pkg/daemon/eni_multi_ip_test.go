@@ -158,7 +158,7 @@ func (s *stubAlloc) AllocIPv4Addresses(_, _ string, n int) ([]net.IP, error) {
 	s.requests = append(s.requests, n)
 	s.mu.Unlock()
 	out := make([]net.IP, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out = append(out, net.IPv4(10, 0, 1, byte(i+1)))
 	}
 	return out, nil
@@ -178,7 +178,7 @@ func eniWithIPs(id string, primary bool, held int, perENI int, api factory.ZecAP
 		zecApi:     api,
 		maxIPv4:    func() int { return perENI },
 	}
-	for i := 0; i < held; i++ {
+	for i := range held {
 		e.ips = append(e.ips, &ENIIPRes{ENIIP: &zecTypes.ENIIP{
 			ENI:   e.ENI,
 			IPSet: zecTypes.IPSet{IPv4: net.IPv4(10, 0, 9, byte(i+1))},

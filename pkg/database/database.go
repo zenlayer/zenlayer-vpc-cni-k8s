@@ -27,14 +27,14 @@ var (
 type Database interface {
 
 	// Put stores value under key, replacing any existing value.
-	Put(key string, value interface{}) error
+	Put(key string, value any) error
 
 	// Get returns the value stored under key. A missing key yields
 	// ErrNotFound, which callers should test with errors.Is.
-	Get(key string) (interface{}, error)
+	Get(key string) (any, error)
 
 	// List returns every stored value, in no defined order.
-	List() []interface{}
+	List() []any
 
 	// Count returns the number of stored entries.
 	Count() int
@@ -47,7 +47,7 @@ type Database interface {
 }
 
 // Serializer transforms the given object into serialized format.
-type Serializer func(interface{}) ([]byte, error)
+type Serializer func(any) ([]byte, error)
 
 // Deserializer transforms the given serialized data into the original object.
-type Deserializer func([]byte) (interface{}, error)
+type Deserializer func([]byte) (any, error)

@@ -103,7 +103,7 @@ kubectl -n kube-system get ds cilium -o jsonpath='{.spec.template.spec.container
 #    before writing the new conflist. --reset-then-reuse-values, not --reuse-values: the latter
 #    keeps the previous chart version's defaults
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values \
   --set cilium.enabled=true --set networkPolicy.enabled=true
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni
@@ -437,7 +437,7 @@ iptables -t nat -S | grep -c '^-N KUBE-SVC'                                # exp
 
 # ① Turn both switches off so the conflist drops the cilium-cni section
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values \
   --set cilium.enabled=false --set networkPolicy.enabled=false
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni

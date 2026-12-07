@@ -50,7 +50,7 @@ kubectl create secret -n kube-system generic zenlayer-cni-access-key \
 
 ```sh
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --namespace kube-system \
   --set-string zec.vpcID=<vpc-id> \
   --set-string 'zec.subnetIDs={<subnet-id-1>,<subnet-id-2>}' \
@@ -202,6 +202,7 @@ kubectl get events -A --field-selector reason=InterfaceExcluded
 | `ipv6InternetChargeType "ByTrafficPackage" requires ipv6PackageSize` | 用 `--set-json` 设置 `zec.ipv6PackageSize`（单位 TB，0.1 的正整数倍）。 |
 | `ipv6InternetChargeType "BandwidthCluster" requires ipv6ClusterId` | 设置 `zec.ipv6ClusterId`。 |
 | `ipStack "dual" needs a positive ipv6Bandwidth (Mbps)` | `zec.ipv6Bandwidth` 为负数。0 会回落到默认值，且 chart 的 schema 要求 >= 1，因此只有手工修改 ConfigMap 才会出现此错误。 |
+| `the platform listed no network interface on this instance` | daemon 未能从平台读到该实例的网卡，因此退出，而不是在没有网卡的情况下启动；它会被重启（`CrashLoopBackOff`），直到读取成功。已在运行的 Pod 网络不受影响。 |
 
 ## 7. 卸载
 

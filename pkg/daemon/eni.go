@@ -193,7 +193,7 @@ func (f *eniFactory) Name() string {
 // and leaving the interfaces already attached to be reclaimed by reconcile. The
 // last error is only reported when nothing at all was created.
 func (f *eniFactory) Create(count int) (res []zecTypes.NetResource, err error) {
-	for i := 0; i < count; i++ {
+	for range count {
 		var eni zecTypes.NetResource
 		eni, err = f.CreateWithIPCount(1)
 		if err == nil {
@@ -307,7 +307,7 @@ func (f *eniFactory) GetResourceLimit() int {
 func (f *eniFactory) monitor(subnetPeriod, limitPeriod time.Duration) {
 	go wait.Forever(func() {
 		log.Debugf("Monitor check subnet")
-		defer runtime.HandleCrash(func(r interface{}) {
+		defer runtime.HandleCrash(func(r any) {
 			log.Error(r)
 		})
 		if subnet := f.subnets.SelectSubnet(f.ipStack, helper.WithAging(subnetAging)); subnet != nil {
@@ -316,7 +316,7 @@ func (f *eniFactory) monitor(subnetPeriod, limitPeriod time.Duration) {
 	}, subnetPeriod)
 	go wait.Forever(func() {
 		log.Debugf("Monitor check limit")
-		defer runtime.HandleCrash(func(r interface{}) {
+		defer runtime.HandleCrash(func(r any) {
 			log.Error(r)
 		})
 		f.limit.Update()

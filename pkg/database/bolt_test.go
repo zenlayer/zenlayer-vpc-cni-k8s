@@ -19,11 +19,11 @@ type testRecord struct {
 	IP   string `json:"ip"`
 }
 
-func jsonSerializer(v interface{}) ([]byte, error) {
+func jsonSerializer(v any) ([]byte, error) {
 	return json.Marshal(v)
 }
 
-func jsonDeserializer(data []byte) (interface{}, error) {
+func jsonDeserializer(data []byte) (any, error) {
 	rec := &testRecord{}
 	if err := json.Unmarshal(data, rec); err != nil {
 		return nil, err
@@ -183,7 +183,7 @@ func TestBoltDatabasePutGet(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "test.db")
 		sentinel := errors.New("boom")
 		db, err := NewBoltHandler("bucket", path,
-			func(interface{}) ([]byte, error) { return nil, sentinel },
+			func(any) ([]byte, error) { return nil, sentinel },
 			jsonDeserializer)
 		if err != nil {
 			t.Fatalf("NewBoltHandler failed: %v", err)
@@ -249,7 +249,7 @@ func TestBoltDatabaseListAndCount(t *testing.T) {
 
 	t.Run("count tracks deletes", func(t *testing.T) {
 		db, _ := newTestDB(t)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			if err := db.Put(fmt.Sprintf("k%d", i), &testRecord{Name: fmt.Sprintf("k%d", i)}); err != nil {
 				t.Fatalf("Put failed: %v", err)
 			}
@@ -292,7 +292,7 @@ func TestBoltDatabaseDelete(t *testing.T) {
 		if err := db.Put("pod-a", &testRecord{Name: "pod-a"}); err != nil {
 			t.Fatalf("Put failed: %v", err)
 		}
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			if err := db.Delete("pod-a"); err != nil {
 				t.Fatalf("Delete #%d failed: %v", i, err)
 			}
@@ -388,7 +388,7 @@ func TestBoltDatabaseReload(t *testing.T) {
 
 		sentinel := errors.New("cannot decode")
 		reopened, err := NewBoltHandler("test-bucket", path, jsonSerializer,
-			func([]byte) (interface{}, error) { return nil, sentinel })
+			func([]byte) (any, error) { return nil, sentinel })
 		if err == nil {
 			_ = reopened.Close()
 			t.Fatal("NewBoltHandler with a failing deserializer succeeded, want an error")
@@ -408,7 +408,7 @@ func TestBoltDatabaseConcurrentAccess(t *testing.T) {
 	const workers = 8
 	var wg sync.WaitGroup
 	wg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for i := range workers {
 		go func(i int) {
 			defer wg.Done()
 			key := fmt.Sprintf("pod-%d", i)

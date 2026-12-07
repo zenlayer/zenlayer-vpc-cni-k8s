@@ -83,7 +83,7 @@ func (eniPlugin *ENIDevicePlugin) ListAndWatch(_ *pluginapi.Empty, stream plugin
 
 	sendResponse := func(count int, s pluginapi.DevicePlugin_ListAndWatchServer) error {
 		res := make([]*pluginapi.Device, count)
-		for i := 0; i < count; i++ {
+		for i := range count {
 			res[i] = &pluginapi.Device{
 				ID:     fmt.Sprintf("%v-%d", eniPlugin.resourceName, i),
 				Health: pluginapi.Healthy,

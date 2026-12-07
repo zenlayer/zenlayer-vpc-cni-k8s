@@ -110,7 +110,7 @@ func NewZecClientWithStsCredential(credential *zecCom.StsCredential, domain stri
 // here knows it owns.
 func newConfig(domain string) *zecCom.Config {
 	config := zecCom.NewConfig().WithTimeout(apiAttemptTimeoutSec).WithAutoRetry(false)
-	config.Debug = zecCom.Bool(sdkHTTPDumpEnabled())
+	config.Debug = new(sdkHTTPDumpEnabled())
 	if domain != "" {
 		config.Domain = domain
 		log.Infof("Zenlayer OpenAPI domain overridden to %s", domain)
@@ -161,7 +161,7 @@ func (c *ZecClient) DescribeVpcs(vpcIds []string) (*zecApi.DescribeVpcsResponse,
 
 func (c *ZecClient) AssignPrivateIpAddress(nicId string, addresses []string, count int) (*zecApi.BatchAssignNetworkInterfaceIpv4Response, error) {
 	req := zecApi.NewBatchAssignNetworkInterfaceIpv4Request()
-	req.NicId = zecCom.String(nicId)
+	req.NicId = new(nicId)
 	req.IpAddresses = addresses
 	if len(addresses) == 0 {
 		req.IpAddressCount = &count
@@ -175,7 +175,7 @@ func (c *ZecClient) AssignPrivateIpAddress(nicId string, addresses []string, cou
 
 func (c *ZecClient) UnAssignPrivateIpAddress(nicId string, addresses []string) (*zecApi.UnassignNetworkInterfaceIpv4Response, error) {
 	req := zecApi.NewUnassignNetworkInterfaceIpv4Request()
-	req.NicId = zecCom.String(nicId)
+	req.NicId = new(nicId)
 	req.IpAddresses = addresses
 	resp, err := c.zecClient.UnassignNetworkInterfaceIpv4(req)
 	if err != nil {
@@ -193,9 +193,9 @@ func (c *ZecClient) UnAssignPrivateIpAddress(nicId string, addresses []string) (
 // so a Private-IPv6 subnet is not handed values it cannot use.
 func buildAssignIPv6Request(nicId string, billing IPv6Billing) *zecApi.AssignNetworkInterfaceIpv6Request {
 	req := zecApi.NewAssignNetworkInterfaceIpv6Request()
-	req.NicId = zecCom.String(nicId)
+	req.NicId = new(nicId)
 	if billing.InternetChargeType != "" {
-		req.InternetChargeType = zecCom.String(billing.InternetChargeType)
+		req.InternetChargeType = new(billing.InternetChargeType)
 		if billing.BandwidthMbps > 0 {
 			bw := billing.BandwidthMbps
 			req.Bandwidth = &bw
@@ -208,7 +208,7 @@ func buildAssignIPv6Request(nicId string, billing IPv6Billing) *zecApi.AssignNet
 			}
 		case chargeBandwidthCluster:
 			if billing.ClusterId != "" {
-				req.ClusterId = zecCom.String(billing.ClusterId)
+				req.ClusterId = new(billing.ClusterId)
 			}
 		}
 	}
@@ -237,7 +237,7 @@ func (c *ZecClient) AssignNetworkInterfaceIpv6(nicId string, billing IPv6Billing
 // own addressing.
 func (c *ZecClient) UnassignNetworkInterfaceIpv6(nicId string) (*zecApi.UnassignNetworkInterfaceIpv6Response, error) {
 	req := zecApi.NewUnassignNetworkInterfaceIpv6Request()
-	req.NicId = zecCom.String(nicId)
+	req.NicId = new(nicId)
 	resp, err := c.zecClient.UnassignNetworkInterfaceIpv6(req)
 	if err != nil {
 		return nil, err
@@ -255,17 +255,17 @@ func (c *ZecClient) DescribeNetworkInterfaceAttributes(req *zecApi.DescribeNetwo
 
 func (c *ZecClient) CreateNetworkInterface(name, subnetId, securityGroupId string, tags map[string]string) (*zecApi.CreateNetworkInterfaceResponse, error) {
 	req := zecApi.NewCreateNetworkInterfaceRequest()
-	req.Name = zecCom.String(name)
-	req.SubnetId = zecCom.String(subnetId)
+	req.Name = new(name)
+	req.SubnetId = new(subnetId)
 	if securityGroupId != "" {
-		req.SecurityGroupId = zecCom.String(securityGroupId)
+		req.SecurityGroupId = new(securityGroupId)
 	}
 	if len(tags) > 0 {
 		assoc := &zecApi.TagAssociation{}
 		for k, v := range tags {
 			assoc.Tags = append(assoc.Tags, &zecApi.Tag{
-				Key:   zecCom.String(k),
-				Value: zecCom.String(v),
+				Key:   new(k),
+				Value: new(v),
 			})
 		}
 		req.Tags = assoc
@@ -279,8 +279,8 @@ func (c *ZecClient) CreateNetworkInterface(name, subnetId, securityGroupId strin
 
 func (c *ZecClient) AttachNetworkInterface(nicId, instanceId string) (*zecApi.AttachNetworkInterfaceResponse, error) {
 	req := zecApi.NewAttachNetworkInterfaceRequest()
-	req.NicId = zecCom.String(nicId)
-	req.InstanceId = zecCom.String(instanceId)
+	req.NicId = new(nicId)
+	req.InstanceId = new(instanceId)
 	resp, err := c.zecClient.AttachNetworkInterface(req)
 	if err != nil {
 		return nil, err
@@ -290,7 +290,7 @@ func (c *ZecClient) AttachNetworkInterface(nicId, instanceId string) (*zecApi.At
 
 func (c *ZecClient) DetachNetworkInterface(nicId string) (*zecApi.DetachNetworkInterfaceResponse, error) {
 	req := zecApi.NewDetachNetworkInterfaceRequest()
-	req.NicId = zecCom.String(nicId)
+	req.NicId = new(nicId)
 	resp, err := c.zecClient.DetachNetworkInterface(req)
 	if err != nil {
 		return nil, err
@@ -300,7 +300,7 @@ func (c *ZecClient) DetachNetworkInterface(nicId string) (*zecApi.DetachNetworkI
 
 func (c *ZecClient) DeleteNetworkInterface(nicId string) (*zecApi.DeleteNetworkInterfaceResponse, error) {
 	req := zecApi.NewDeleteNetworkInterfaceRequest()
-	req.NicId = zecCom.String(nicId)
+	req.NicId = new(nicId)
 	resp, err := c.zecClient.DeleteNetworkInterface(req)
 	if err != nil {
 		return nil, err

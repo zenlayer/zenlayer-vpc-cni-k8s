@@ -60,6 +60,12 @@ const (
 	maxPageSize   = 100
 )
 
+// ErrNoAttachedNIC: the platform answered that the instance has no interface
+// at all. A running instance always has at least its primary, so the answer
+// cannot be the truth and is taken as a failed read: acting on it would drop
+// every interface and address on the node.
+var ErrNoAttachedNIC = errors.New("the platform listed no network interface on this instance")
+
 // ZecAPI is every platform call IPAM makes, gathered behind one interface so
 // that the daemon depends on the operations rather than on the client, and so
 // that tests can substitute a fake instead of reaching the network.
@@ -265,8 +271,10 @@ func (e *ZecAPIImpl) freeENI(eniID string, sleepDelayAfterDetach time.Duration) 
 	})
 
 	if err = apiErr.BackoffErrWrapper(werr, err); err != nil {
-		log.Errorf("FreeENI: detach network interface failed: %s", err.Error())
-		fmtErr := fmt.Sprintf("detach eni failed, %v", err)
+		// Name the interface and instance: several frees can fail in one pass,
+		// and an error that does not say which reads as one retried.
+		log.Errorf("FreeENI: detach network interface %s from instance %s failed: %s", eniID, e.GetInstanceId(), err.Error())
+		fmtErr := fmt.Sprintf("detach eni %s failed, %v", eniID, err)
 		_ = tracing.RecordNodeEvent(v1.EventTypeWarning, tracing.EventReleaseResourceFailed, fmtErr)
 		return fmt.Errorf("free ENI failed while detach: %w", err)
 	}
@@ -401,7 +409,7 @@ func (e *ZecAPIImpl) attachENI(eniID string) (*zecApi.NicInfo, error) {
 	req := zecApi.NewDescribeNetworkInterfacesRequest()
 	req.NicIds = []string{eniID}
 	regionId := e.GetRegionId()
-	req.RegionId = zecCom.String(regionId)
+	req.RegionId = new(regionId)
 	var eniAttr *zecApi.DescribeNetworkInterfacesResponse
 	werr = wait.ExponentialBackoff(backoff.BackOff(backoff.APIStatusWait), func() (bool, error) {
 		eniAttr, err = e.ec2Client.DescribeNetworkInterfaceAttributes(req)
@@ -706,6 +714,9 @@ func (e *ZecAPIImpl) GetTotalAttachedEniCnt() (int, error) {
 	}
 	if resp == nil || resp.Response == nil || len(resp.Response.DataSet) == 0 {
 		return 0, fmt.Errorf("describe instance failed, no result")
+	}
+	if len(resp.Response.DataSet[0].Nics) == 0 {
+		return 0, fmt.Errorf("describe instance %s: %w", e.GetInstanceId(), ErrNoAttachedNIC)
 	}
 	return len(resp.Response.DataSet[0].Nics), nil
 }
@@ -1285,13 +1296,13 @@ func (e *ZecAPIImpl) cleanUpLeakedENIs() {
 
 func (e *ZecAPIImpl) describeNetworkInterfacesWithPage(pageNumber int, status string, eniIDs []string) (*zecApi.DescribeNetworkInterfacesResponseParams, error) {
 	req := zecApi.NewDescribeNetworkInterfacesRequest()
-	req.PageNum = zecCom.Integer(pageNumber)
-	req.PageSize = zecCom.Integer(maxPageSize)
-	req.Status = zecCom.String(status)
+	req.PageNum = new(pageNumber)
+	req.PageSize = new(maxPageSize)
+	req.Status = new(status)
 	req.NicIds = eniIDs
-	req.RegionId = zecCom.String(e.GetRegionId())
+	req.RegionId = new(e.GetRegionId())
 	if status == ENIStatusInuse {
-		req.InstanceId = zecCom.String(e.GetInstanceId())
+		req.InstanceId = new(e.GetInstanceId())
 	}
 	var err error
 	var resp *zecApi.DescribeNetworkInterfacesResponse
@@ -1315,6 +1326,9 @@ func (e *ZecAPIImpl) describeNetworkInterfacesWithPage(pageNumber int, status st
 // getNetworkInterfacesByDescribe pages through DescribeNetworkInterfaces, then
 // filters client-side: by NIC type when eniType names one, and down to the
 // interfaces this daemon created when isCniCreate.
+//
+// A query for every interface on this instance that comes back with none is
+// ErrNoAttachedNIC, checked before the filters: the primary is always there.
 func (e *ZecAPIImpl) getNetworkInterfacesByDescribe(status string, eniType string, eniIDs []string, isCniCreate bool) ([]*zecApi.NicInfo, error) {
 	var result []*zecApi.NicInfo
 	pages := 1
@@ -1326,7 +1340,7 @@ func (e *ZecAPIImpl) getNetworkInterfacesByDescribe(status string, eniType strin
 			return result, err
 		}
 		if zecCom.ToInteger(resp.TotalCount) == 0 {
-			return result, nil
+			break
 		}
 		result = append(result, resp.DataSet...)
 		if first {
@@ -1337,6 +1351,10 @@ func (e *ZecAPIImpl) getNetworkInterfacesByDescribe(status string, eniType strin
 			first = false
 			log.Debugf("Pages: %d", pages)
 		}
+	}
+	if status == ENIStatusInuse && len(eniIDs) == 0 && len(result) == 0 {
+		log.Errorf("Describe interfaces of instance %s returned none; treating it as a failed read", e.GetInstanceId())
+		return nil, ErrNoAttachedNIC
 	}
 	if strings.EqualFold(eniType, ENITypePrimary) || strings.EqualFold(eniType, ENITypeSecondary) {
 		filtered := result[:0]

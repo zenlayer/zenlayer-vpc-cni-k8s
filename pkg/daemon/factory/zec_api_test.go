@@ -4,10 +4,10 @@
 package factory
 
 import (
+	"maps"
 	"testing"
 	"time"
 
-	zecCom "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/common"
 	zecApi "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/zec20250901"
 
 	"github.com/zenlayer/zenlayer-vpc-cni-k8s/pkg/daemon/utils"
@@ -33,18 +33,18 @@ func (s stubSubnets) IsPodSubnet(id string) bool { return s.configured[id] }
 
 func nicIn(subnetID string, tags map[string]string) *zecApi.NicInfo {
 	nic := nicWith("eni", tags)
-	nic.SubnetId = zecCom.String(subnetID)
+	nic.SubnetId = new(subnetID)
 	return nic
 }
 
 func nicWith(name string, tags map[string]string) *zecApi.NicInfo {
-	nic := &zecApi.NicInfo{Name: zecCom.String(name)}
+	nic := &zecApi.NicInfo{Name: new(name)}
 	if tags == nil {
 		return nic
 	}
 	list := make([]*zecApi.Tag, 0, len(tags))
 	for k, v := range tags {
-		list = append(list, &zecApi.Tag{Key: zecCom.String(k), Value: zecCom.String(v)})
+		list = append(list, &zecApi.Tag{Key: new(k), Value: new(v)})
 	}
 	nic.Tags = &zecApi.Tags{Tags: list}
 	return nic
@@ -164,9 +164,7 @@ func TestIsManagedENIPrecedence(t *testing.T) {
 	noManage := map[string]string{utils.TagKeyNoManage: "true"}
 
 	ownAndNoManage := map[string]string{}
-	for k, v := range own {
-		ownAndNoManage[k] = v
-	}
+	maps.Copy(ownAndNoManage, own)
 	ownAndNoManage[utils.TagKeyNoManage] = "true"
 
 	for _, tc := range []struct {

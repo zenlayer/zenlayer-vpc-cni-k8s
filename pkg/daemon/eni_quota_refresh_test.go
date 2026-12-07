@@ -199,7 +199,7 @@ func TestInitENIKeepsThePlatformErrorCodeReachable(t *testing.T) {
 			if got := len(f.eniIpReceiver); got != promised {
 				t.Fatalf("emitted %d results for %d promised orders", got, promised)
 			}
-			for i := 0; i < promised; i++ {
+			for i := range promised {
 				res := <-f.eniIpReceiver
 				if res.err == nil {
 					t.Fatalf("result %d carried no error although the interface could not be created", i)

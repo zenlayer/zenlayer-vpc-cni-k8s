@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	zecCom "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/common"
 	zecApi "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/zec20250901"
 
 	"github.com/zenlayer/zenlayer-vpc-cni-k8s/pkg/daemon/types"
@@ -32,7 +31,7 @@ type subnetsEC2 struct {
 func (c *subnetsEC2) DescribeSubnets([]string) (*zecApi.DescribeSubnetsResponse, error) {
 	return &zecApi.DescribeSubnetsResponse{
 		Response: &zecApi.DescribeSubnetsResponseParams{
-			TotalCount: zecCom.Integer(len(c.subnets)),
+			TotalCount: new(len(c.subnets)),
 			DataSet:    c.subnets,
 		},
 	}, nil
@@ -42,24 +41,24 @@ func (c *subnetsEC2) DescribeSubnets([]string) (*zecApi.DescribeSubnetsResponse,
 // Such subnets exist on the platform, so the daemon meets them for real.
 func v6OnlySubnet() *zecApi.SubnetInfo {
 	return &zecApi.SubnetInfo{
-		SubnetId:             zecCom.String(v6OnlySubnetID),
-		VpcId:                zecCom.String(testVpcID),
-		RegionId:             zecCom.String(testRegionID),
-		CidrBlock:            zecCom.String(""),
-		Ipv6CidrBlock:        zecCom.String("2001:2:0:3f20::/64"),
-		Ipv6GatewayIpAddress: zecCom.String("fe80::1"),
+		SubnetId:             new(v6OnlySubnetID),
+		VpcId:                new(testVpcID),
+		RegionId:             new(testRegionID),
+		CidrBlock:            new(""),
+		Ipv6CidrBlock:        new("2001:2:0:3f20::/64"),
+		Ipv6GatewayIpAddress: new("fe80::1"),
 	}
 }
 
 func dualSubnet() *zecApi.SubnetInfo {
 	return &zecApi.SubnetInfo{
-		SubnetId:         zecCom.String(dualSubnetID),
-		VpcId:            zecCom.String(testVpcID),
-		RegionId:         zecCom.String(testRegionID),
-		CidrBlock:        zecCom.String("10.0.0.0/20"),
-		GatewayIpAddress: zecCom.String("10.0.0.1"),
-		Ipv6CidrBlock:    zecCom.String("2001:2:0:7775::/64"),
-		UsageIpv4Count:   zecCom.Integer(10),
+		SubnetId:         new(dualSubnetID),
+		VpcId:            new(testVpcID),
+		RegionId:         new(testRegionID),
+		CidrBlock:        new("10.0.0.0/20"),
+		GatewayIpAddress: new("10.0.0.1"),
+		Ipv6CidrBlock:    new("2001:2:0:7775::/64"),
+		UsageIpv4Count:   new(10),
 	}
 }
 
@@ -228,9 +227,9 @@ func TestSubnetWithoutIPv4CidrDoesNotTakeTheOthersWithIt(t *testing.T) {
 // the ratio meaningless rather than merely small.
 func TestSubnetTooSmallForPodsIsReported(t *testing.T) {
 	tiny := dualSubnet()
-	tiny.SubnetId = zecCom.String("subnet-tiny")
-	tiny.CidrBlock = zecCom.String("10.9.9.0/31")
-	tiny.UsageIpv4Count = zecCom.Integer(0)
+	tiny.SubnetId = new("subnet-tiny")
+	tiny.CidrBlock = new("10.9.9.0/31")
+	tiny.UsageIpv4Count = new(0)
 
 	m, counter := newManagerUnderTest(t, types.IPStackIPv4, tiny)
 	if err := m.FlushSubnets("subnet-tiny"); err != nil {

@@ -34,7 +34,7 @@ func TestResourceManagerErrIncLabelIsBounded(t *testing.T) {
 	t.Cleanup(ResourceManagerErr.Reset)
 
 	// The shape the daemon actually produces: same failure, different detail.
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		ResourceManagerErrInc("Release", fmt.Errorf(
 			"cannot unassign 10.0.0.%d from eni-%d: dial tcp 10.1.2.3:443: i/o timeout", i, i))
 	}

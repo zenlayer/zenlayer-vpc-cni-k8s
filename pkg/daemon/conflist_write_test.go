@@ -69,9 +69,7 @@ func TestWriteConflistAtomicallyIsAtomicUnderAConcurrentReader(t *testing.T) {
 	stop := make(chan struct{})
 	bad := make(chan string, 1)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -97,7 +95,7 @@ func TestWriteConflistAtomicallyIsAtomicUnderAConcurrentReader(t *testing.T) {
 				return
 			}
 		}
-	}()
+	})
 
 	if err := writeConflistAtomically(dst, want); err != nil {
 		close(stop)

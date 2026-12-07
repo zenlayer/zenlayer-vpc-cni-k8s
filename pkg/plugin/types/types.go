@@ -5,7 +5,7 @@ package types
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	cniTypes "github.com/containernetworking/cni/pkg/types"
@@ -94,7 +94,7 @@ func AllDataPaths() []DataPathType {
 	for dp := range dataPathNames {
 		all = append(all, dp)
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
+	slices.Sort(all)
 	return all
 }
 

@@ -88,40 +88,40 @@ func getLogLocation(logLocation string) io.Writer {
 }
 
 // Fields carries the key/value pairs of a structured log record.
-type Fields map[string]interface{}
+type Fields map[string]any
 
 type Logger interface {
-	Debugf(format string, args ...interface{})
+	Debugf(format string, args ...any)
 
-	Debug(args ...interface{})
+	Debug(args ...any)
 
-	DebugWithFields(fields Fields, args ...interface{})
+	DebugWithFields(fields Fields, args ...any)
 
-	Infof(format string, args ...interface{})
+	Infof(format string, args ...any)
 
-	Info(args ...interface{})
+	Info(args ...any)
 
-	InfoWithFields(fields Fields, args ...interface{})
+	InfoWithFields(fields Fields, args ...any)
 
-	Warnf(format string, args ...interface{})
+	Warnf(format string, args ...any)
 
-	Warn(args ...interface{})
+	Warn(args ...any)
 
-	WarnWithFields(fields Fields, args ...interface{})
+	WarnWithFields(fields Fields, args ...any)
 
-	Errorf(format string, args ...interface{})
+	Errorf(format string, args ...any)
 
-	Error(args ...interface{})
+	Error(args ...any)
 
-	ErrorWithFields(fields Fields, args ...interface{})
+	ErrorWithFields(fields Fields, args ...any)
 
-	Fatalf(format string, args ...interface{})
+	Fatalf(format string, args ...any)
 
-	Panicf(format string, args ...interface{})
+	Panicf(format string, args ...any)
 
 	WithFields(fields Fields) Logger
 
-	WithField(key string, value interface{}) Logger
+	WithField(key string, value any) Logger
 
 	WithError(err error) Logger
 
@@ -132,59 +132,59 @@ type formatLogger struct {
 	entry *logrus.Entry
 }
 
-func (logf *formatLogger) Debugf(format string, args ...interface{}) {
+func (logf *formatLogger) Debugf(format string, args ...any) {
 	logf.entry.Debugf(format, args...)
 }
 
-func (logf *formatLogger) Debug(args ...interface{}) {
+func (logf *formatLogger) Debug(args ...any) {
 	logf.entry.Debug(args...)
 }
 
-func (logf *formatLogger) DebugWithFields(fields Fields, args ...interface{}) {
+func (logf *formatLogger) DebugWithFields(fields Fields, args ...any) {
 	logf.entry.WithFields(logrus.Fields(fields)).Debug(args...)
 }
 
-func (logf *formatLogger) Infof(format string, args ...interface{}) {
+func (logf *formatLogger) Infof(format string, args ...any) {
 	logf.entry.Infof(format, args...)
 }
 
-func (logf *formatLogger) Info(args ...interface{}) {
+func (logf *formatLogger) Info(args ...any) {
 	logf.entry.Info(args...)
 }
 
-func (logf *formatLogger) InfoWithFields(fields Fields, args ...interface{}) {
+func (logf *formatLogger) InfoWithFields(fields Fields, args ...any) {
 	logf.entry.WithFields(logrus.Fields(fields)).Info(args...)
 }
 
-func (logf *formatLogger) Warnf(format string, args ...interface{}) {
+func (logf *formatLogger) Warnf(format string, args ...any) {
 	logf.entry.Warnf(format, args...)
 }
 
-func (logf *formatLogger) Warn(args ...interface{}) {
+func (logf *formatLogger) Warn(args ...any) {
 	logf.entry.Warn(args...)
 }
 
-func (logf *formatLogger) WarnWithFields(fields Fields, args ...interface{}) {
+func (logf *formatLogger) WarnWithFields(fields Fields, args ...any) {
 	logf.entry.WithFields(logrus.Fields(fields)).Warn(args...)
 }
 
-func (logf *formatLogger) Errorf(format string, args ...interface{}) {
+func (logf *formatLogger) Errorf(format string, args ...any) {
 	logf.entry.Errorf(format, args...)
 }
 
-func (logf *formatLogger) Error(args ...interface{}) {
+func (logf *formatLogger) Error(args ...any) {
 	logf.entry.Error(args...)
 }
 
-func (logf *formatLogger) ErrorWithFields(fields Fields, args ...interface{}) {
+func (logf *formatLogger) ErrorWithFields(fields Fields, args ...any) {
 	logf.entry.WithFields(logrus.Fields(fields)).Error(args...)
 }
 
-func (logf *formatLogger) Fatalf(format string, args ...interface{}) {
+func (logf *formatLogger) Fatalf(format string, args ...any) {
 	logf.entry.Fatalf(format, args...)
 }
 
-func (logf *formatLogger) Panicf(format string, args ...interface{}) {
+func (logf *formatLogger) Panicf(format string, args ...any) {
 	logf.entry.Panicf(format, args...)
 }
 
@@ -193,7 +193,7 @@ func (logf *formatLogger) WithFields(fields Fields) Logger {
 	return &formatLogger{entry}
 }
 
-func (logf *formatLogger) WithField(k string, v interface{}) Logger {
+func (logf *formatLogger) WithField(k string, v any) Logger {
 	entry := logf.entry.WithField(k, v)
 	return &formatLogger{entry}
 }
@@ -295,7 +295,7 @@ func isWrapperFrame(fnName string) bool {
 // skip only decides where the search starts. Starting too low costs an extra
 // iteration, because wrapper frames are skipped by name anyway.
 func findCaller(skip int) (string, string, int) {
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		pc, f, l, ok := runtime.Caller(skip + i)
 		if !ok {
 			break

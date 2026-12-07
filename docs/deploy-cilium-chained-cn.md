@@ -91,7 +91,7 @@ kubectl -n kube-system get ds cilium -o jsonpath='{.spec.template.spec.container
 # 2. 打开本项目的串接开关。daemon 会等 Cilium agent 就绪后才落盘新 conflist。
 #    用 --reset-then-reuse-values 而不是 --reuse-values：后者会沿用上一个 chart 版本的默认值
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values \
   --set cilium.enabled=true --set networkPolicy.enabled=true
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni
@@ -391,7 +391,7 @@ iptables -t nat -S | grep -c '^-N KUBE-SVC'                                # 期
 
 # ① 关掉两个开关，让 conflist 去掉 cilium-cni 段
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values \
   --set cilium.enabled=false --set networkPolicy.enabled=false
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni

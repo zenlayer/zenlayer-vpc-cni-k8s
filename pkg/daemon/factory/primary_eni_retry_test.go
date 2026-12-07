@@ -7,7 +7,6 @@ import (
 	"errors"
 	"testing"
 
-	zecCom "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/common"
 	zecApi "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/zec20250901"
 )
 
@@ -30,9 +29,9 @@ func (c *flakyDescribeEC2) DescribeNetworkInterfaceAttributes(
 	}
 	return &zecApi.DescribeNetworkInterfacesResponse{
 		Response: &zecApi.DescribeNetworkInterfacesResponseParams{
-			TotalCount: zecCom.Integer(1),
+			TotalCount: new(1),
 			DataSet: []*zecApi.NicInfo{
-				{NicId: zecCom.String(c.nicID), NicType: zecCom.String(ENITypePrimary)},
+				{NicId: new(c.nicID), NicType: new(ENITypePrimary)},
 			},
 		},
 	}, nil
@@ -128,6 +127,35 @@ func (c *emptyDescribeEC2) DescribeNetworkInterfaceAttributes(
 ) (*zecApi.DescribeNetworkInterfacesResponse, error) {
 	c.describe++
 	return &zecApi.DescribeNetworkInterfacesResponse{
-		Response: &zecApi.DescribeNetworkInterfacesResponseParams{TotalCount: zecCom.Integer(0)},
+		Response: &zecApi.DescribeNetworkInterfacesResponseParams{TotalCount: new(0)},
 	}, nil
+}
+
+// TestDescribeNoInterfaceIsFailedRead pins that an instance-wide describe with
+// no interface at all is an error, not an empty list. A running instance
+// always has its primary, and callers that take the empty list as the truth
+// drop every interface and address on the node. Queries where nothing is a
+// real answer -- detached interfaces, one id -- still return an empty list.
+func TestDescribeNoInterfaceIsFailedRead(t *testing.T) {
+	api := &ZecAPIImpl{
+		ec2Client:              &emptyDescribeEC2{},
+		InstanceMetadataGetter: &InstanceMetadata{InstanceId: "i-test", RegionId: "reg-test"},
+	}
+
+	if nics, err := api.DescribeAttachedNICs(); !errors.Is(err, ErrNoAttachedNIC) {
+		t.Errorf("DescribeAttachedNICs() = %d, %v; want ErrNoAttachedNIC", len(nics), err)
+	}
+	if enis, err := api.GetAttachedENIs(); !errors.Is(err, ErrNoAttachedNIC) {
+		t.Errorf("GetAttachedENIs() = %d, %v; want ErrNoAttachedNIC", len(enis), err)
+	}
+	if macs, err := api.GetSecondaryENIMACs(); !errors.Is(err, ErrNoAttachedNIC) {
+		t.Errorf("GetSecondaryENIMACs() = %v, %v; want ErrNoAttachedNIC", macs, err)
+	}
+
+	if nics, err := api.getUnAttachedENIs(); err != nil || len(nics) != 0 {
+		t.Errorf("getUnAttachedENIs() = %d, %v; want an empty list", len(nics), err)
+	}
+	if nics, err := api.getNetworkInterfacesByDescribe(ENIStatusInuse, "", []string{"eni-1"}, false); err != nil || len(nics) != 0 {
+		t.Errorf("describe by id = %d, %v; want an empty list", len(nics), err)
+	}
 }

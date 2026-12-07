@@ -56,7 +56,7 @@ keys as files. If the Secret has a different name, pass `--set zec.secretName=<n
 
 ```sh
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --namespace kube-system \
   --set-string zec.vpcID=<vpc-id> \
   --set-string 'zec.subnetIDs={<subnet-id-1>,<subnet-id-2>}' \
@@ -233,6 +233,7 @@ to those listed in the README:
 | `ipv6InternetChargeType "ByTrafficPackage" requires ipv6PackageSize` | Set `zec.ipv6PackageSize` with `--set-json` (TB, a positive multiple of 0.1). |
 | `ipv6InternetChargeType "BandwidthCluster" requires ipv6ClusterId` | Set `zec.ipv6ClusterId`. |
 | `ipStack "dual" needs a positive ipv6Bandwidth (Mbps)` | `zec.ipv6Bandwidth` is negative. Zero falls back to the default, and the chart's schema requires >= 1, so only a hand-edited ConfigMap can produce this error. |
+| `the platform listed no network interface on this instance` | The daemon could not read the instance's interfaces from the platform, so it exits rather than start with none; it is restarted (`CrashLoopBackOff`) until the read succeeds. Pods already running keep their network. |
 
 ## 7. Uninstall
 

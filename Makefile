@@ -1,4 +1,5 @@
 MODULE_NAME := $(shell head -n1 go.mod | sed -E 's/^module[[:space:]]*//; s/[[:space:]]*$$//')
+APPNAME := $(notdir $(MODULE_NAME))
 # ?= so the image build can pass the value computed on the host: .dockerignore
 # keeps .git out of the build context, so git inside the builder finds nothing.
 COMMIT_ID ?= $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo DEFAULT)
@@ -116,7 +117,25 @@ ifneq ($(GOARCH),amd64)
 	@echo "unsupported GOARCH: '$(GOARCH)' (only amd64 is supported; is go on PATH?)"; exit 1
 endif
 
+# A step header per step, blank-line separated, and the total time once the
+# last goal named on the command line is done. BSD date (macOS) has no %N, so
+# there the time counts whole seconds.
+GNU_DATE := $(shell date --version >/dev/null 2>&1 && echo 1)
+now_ms = $(if $(GNU_DATE),date +%s%3N,echo $$(date +%s)000)
+BEGIN := $(shell $(now_ms))
+step = printf '$(if $(STEPPED),\n)\033[1;36m▶ %s\033[0m\n' "$(1)"$(eval STEPPED := 1)
+finish = { [ "$@" != "$(lastword $(MAKECMDGOALS))" ] || $(now_ms) | awk -v b=$(BEGIN) -v t="make $@" \
+  '{ s = int(($$1 - b) / 100 + 0.5) / 10; printf "\n\033[1;32m✔ %s done in ", t; if (s >= 60) printf "%dm%04.1fs", s / 60, s % 60; else printf "%.1fs", s; print "\033[0m" }'; }
+
+# Lists every target with a "## " line right above it, that line as its summary.
 help:
+	@printf '\033[1m$(APPNAME)\033[0m: make <target>\n\n'
+	@awk '/^## / { c = substr($$0, 4); next } /^[a-zA-Z][a-zA-Z0-9_-]*:([^=]|$$)/ && c != "" { n = $$1; sub(/:.*/, "", n); \
+		printf "  \033[1;36m%-19s\033[0m %s\n", n, c } { c = "" }' $(firstword $(MAKEFILE_LIST))
+	@printf '\nBuild variables (VERSION, IMAGE_NAME, DEBUG, ...): make env\n'
+
+## Print the build variables: version, images, flags
+env:
 	@echo "\033[m┌─────────────────────────────────────────────────"
 	@echo "\033[m│ * ModuleName:   \033[34m$(MODULE_NAME)"
 	@echo "\033[m│ * GOARCH:       \033[34m$(GOARCH)"
@@ -129,14 +148,31 @@ help:
 	@echo "\033[m│ * LD_FLAGS:     \033[34m$(LD_FLAGS)"
 	@echo "\033[m│ * CNI_LD_FLAG:  \033[34m$(CNI_VERSION_LD_FLAG)"
 	@echo "\033[m│ * BUILD_ARGS:   \033[34m$(BUILD_ARGS)"
-	@echo "\033[m│ * MakeItem:     \033[34m\c"
-	@make -qp | sed -nr 's/^([a-zA-Z][a-zA-Z0-9_-]*):([^=]|$$)/\1/p' | grep -v '^Makefile$$' | sort -u | tr '\n' ' ' && echo
 	@echo "\033[m└─────────────────────────────────────────────────"
 
-.PHONY: tidy .container-engine .helm .check-arch zec-cni zec-ipam zec-controlplane bin pkg image image-controlplane chart chart-lint chart-template version-check license license-check all clean
+.PHONY: help env tidy vet .container-engine .helm .check-arch zec-cni zec-ipam zec-controlplane bin pkg image image-controlplane chart chart-lint chart-template version-check license license-check all clean
 
+# Plain go mod tidy, as CI checks: upgrading dependencies is done on purpose,
+# never as a side effect of bin.
+## Run go mod tidy; upgrades no dependency
 tidy:
-	go mod tidy
+	@$(call step,Run go mod tidy)
+	@go mod tidy
+	@$(finish)
+
+# go fix applies the modernizers of go.mod's go version, so vet can rewrite
+# files. gofmt leaves the generated rpc/ to protoc, as CI's check does. All for
+# linux/amd64: most of the tree builds for nothing else.
+GOFMT_FILES = $(shell find . -name '*.go' -not -path './rpc/*' -not -path './.*' -not -path './$(OUTPUT)/*')
+## Run go fix, gofmt and go vet for linux/amd64 (fix and gofmt rewrite files)
+vet:
+	@$(call step,Run go fix)
+	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go fix ./...
+	@$(call step,Run gofmt)
+	@gofmt -l -w $(GOFMT_FILES)
+	@$(call step,Run go vet)
+	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
+	@$(finish)
 
 .container-engine:
 	@test -n "$(shell which $(ENGINE) 2>/dev/null)" || { echo "Missing container engine support, install Docker"; exit 1; }
@@ -145,24 +181,30 @@ tidy:
 	@test -n "$(shell which $(HELM) 2>/dev/null)" || { echo "Missing helm, see https://helm.sh/docs/intro/install/"; exit 1; }
 
 
+## Build the CNI plugin binary
 zec-cni:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -o $(OUTPUT)/zec-cni $(FLAG) $(CNI_VERSION_LD_FLAG) \
 		./cmd/zenlayer-vpc-cni
 
+## Build the node daemon binary
 zec-ipam:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -o $(OUTPUT)/zec-ipam $(FLAG) $(CNI_VERSION_LD_FLAG) \
 		./cmd/cni-ipam
 
+## Build the controlplane binary
 zec-controlplane:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -o $(OUTPUT)/zec-controlplane $(FLAG) $(CNI_VERSION_LD_FLAG) \
 		./cmd/zec-controlplane
 
+## Tidy, then build all three binaries into output/
 bin: tidy zec-cni zec-ipam zec-controlplane
 
+## Build the binaries and copy the bootstrap scripts beside them
 pkg: bin
 	cp ./script/bootstrap/* $(OUTPUT)/
 	chmod +x $(OUTPUT)/*.sh
 
+## Build the node image
 image: .container-engine .check-arch
 	$(ENGINE) build -t ${IMAGE_NAME_TAG} -f ./images/Dockerfile \
 		--build-arg BASE_IMAGE=$(BASE_IMAGE) --build-arg BUILD_IMAGE=$(BUILD_IMAGE) \
@@ -170,6 +212,7 @@ image: .container-engine .check-arch
 		${BUILD_ARGS} .
 	@echo "Built OCI image \"$(IMAGE_NAME)\""
 
+## Build the controlplane image
 image-controlplane: .container-engine .check-arch
 	$(ENGINE) build -t ${CONTROLPLANE_IMAGE_NAME_TAG} -f ./images/controlplane.Dockerfile \
 		--build-arg BUILD_IMAGE=$(BUILD_IMAGE) \
@@ -188,6 +231,7 @@ image-controlplane: .container-engine .check-arch
 # the accident this guards against -- values.yaml once pointed at a tag that
 # did not exist.
 .PHONY: version-check
+## Check that CHANGELOG, Chart.yaml and values.yaml name one version
 version-check:
 	@cl='$(CHANGELOG_VERSION)'; \
 	 app=$$(echo '$(CHART_APP_VERSION)' | sed 's/^v//'); \
@@ -222,6 +266,7 @@ LICENSE_FILES     = $(shell git ls-files '*.go' '*.proto' 2>/dev/null)
 .addlicense:
 	@test -x '$(ADDLICENSE)' || go install github.com/google/addlicense@$(ADDLICENSE_VER)
 
+## Add the license header where it is missing
 license:
 ifeq ($(strip $(LICENSE_FILES)),)
 	@echo "license: skipped, not a git checkout"
@@ -232,6 +277,7 @@ else
 	@echo "license: headers present on $(words $(LICENSE_FILES)) files"
 endif
 
+## Fail if a file has no license header
 license-check:
 ifeq ($(strip $(LICENSE_FILES)),)
 	@echo "license-check: skipped, not a git checkout"
@@ -256,24 +302,29 @@ CHART_CRD := --set zec.ipamType=crd --set controlplane.deployment.enabled=true \
 
 # helm lint has no --api-versions, so the crd path (gated on the admission
 # API) is checked by chart-template only.
+## helm lint the chart
 chart-lint: .helm
 	$(HELM) lint $(CHART_DIR) $(CHART_IDS) $(CHART_SWITCHES) $(CHART_DIRECT)
 
 # Render with the required values filled in, so the `required`/`fail` guards in
 # the templates do not mask real template errors.
+## Render the chart in both IPAM modes
 chart-template: .helm
 	@$(HELM) template zenlayer-vpc-cni $(CHART_DIR) $(CHART_IDS) $(CHART_SWITCHES) $(CHART_DIRECT)
 	@$(HELM) template zenlayer-vpc-cni $(CHART_DIR) $(CHART_IDS) $(CHART_SWITCHES) $(CHART_CRD)
 
 # Package the chart, stamping it with the same version the image gets.
+## Lint and package the chart
 chart: chart-lint
 	@mkdir -p $(CHART_OUTPUT)
 	$(HELM) package $(CHART_DIR) --destination $(CHART_OUTPUT) \
 		--version $(CHART_VERSION) --app-version $(CHART_APP_VERSION)
 	@echo "Packaged chart into $(CHART_OUTPUT)"
 
+## Build the package, both images and the chart
 all: pkg image image-controlplane chart
 
+## Remove the build outputs and the built images
 clean:
 	go clean -r -x
 	rm -rf ./$(OUTPUT)

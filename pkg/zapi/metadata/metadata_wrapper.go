@@ -74,7 +74,7 @@ func (meta EC2MetadataWrapper) GetENIsMACs(ctx context.Context) ([]string, error
 // parseMACListing reads a directory listing of interface MACs.
 func parseMACListing(listing string) []string {
 	var macs []string
-	for _, f := range strings.Fields(listing) {
+	for f := range strings.FieldsSeq(listing) {
 		if mac := strings.TrimSuffix(f, "/"); mac != "" {
 			macs = append(macs, mac)
 		}

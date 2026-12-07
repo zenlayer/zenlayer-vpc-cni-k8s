@@ -80,7 +80,8 @@ type zecNodeAPI interface {
 // this factory took it fresh from status, or the startup seeding put it there
 // from the stored records and the live pods. Nothing else is ever adopted --
 // not an address given back, not one whose release is still unconfirmed, and
-// not one that sat on an interface status stopped reporting.
+// not one that sat on an interface status stopped reporting while a pod on
+// this node may still be using it (see retiredAddr).
 //
 // Lock order: the factory's lock, then an ENI's. Neither is held across a call
 // to the API server or the metadata service.
@@ -108,12 +109,18 @@ type crdIPFactory struct {
 	// arrives (observedGeneration reaches it) the controlplane may still act
 	// on the old list, so they are not adopted.
 	unsettled map[string]int64
-	// retired: held by the pool when their interface left status, or stored
-	// for an interface missing at startup. Never adopted again in this
-	// process. retiredV6 keeps the IPv6s carved on such an interface, so a
-	// rebuilt one does not carve them for someone else.
-	retired   map[string]bool
-	retiredV6 map[string][]net.IP
+	// retired: addresses held by the pool when their interface left status,
+	// or stored for an interface missing at startup, keyed by the IPv4 (the
+	// IPv6 when there is none). Not taken again while a pod on this node may
+	// still be using them; see retiredAddr for when that ends.
+	retired map[string]retiredAddr
+	// startupVanished: per interface, the stored records on one that status
+	// did not list at startup. GC names their pods still there once it has
+	// stayed missing for crdMissingGrace -- the grace a running daemon gives an
+	// interface before dropping it -- and drops the entry if it comes back first.
+	startupVanished map[string]startupVanished
+	// hooks: what GC asks about the pods on this node; see crdVanishedHooks.
+	hooks crdVanishedHooks
 	// metaPrimaryV4 is each interface's own IPv4 according to the metadata
 	// service; withheld from the pool alongside the platform's answer.
 	metaPrimaryV4   map[string]string
@@ -156,8 +163,8 @@ func newCRDIPFactory(stack types.IPStack, claim v1alpha1.IdentityClaim, meta eni
 		claim:           claim,
 		releasing:       map[string]bool{},
 		unsettled:       map[string]int64{},
-		retired:         map[string]bool{},
-		retiredV6:       map[string][]net.IP{},
+		retired:         map[string]retiredAddr{},
+		startupVanished: map[string]startupVanished{},
 		metaPrimaryV4:   map[string]string{},
 		missingSince:    map[string]time.Time{},
 		eniMissingSince: map[string]time.Time{},
@@ -166,6 +173,128 @@ func newCRDIPFactory(stack types.IPStack, claim v1alpha1.IdentityClaim, meta eni
 		zn:              zn,
 		updated:         make(chan struct{}),
 	}
+}
+
+// retiredAddr is an address pair taken off a vanished interface: a pod on this
+// node may still have the number in its sandbox and host rules, and the
+// platform often lists it again on the next interface, so handing it out would
+// put two pods on one number. Keyed by the number, not (interface, number),
+// for that reason. Lifted by GC once no record names it and no pod holds it
+// (retiredReleasable); the IPv6 goes with the IPv4.
+//
+// checkAt is when runSync wakes GC to check it (gcDueLocked); a pass that
+// checks it zeroes it. Set at retirement, and again when the pool releases the
+// pod's resource -- which never happens for one retired at startup (the pool
+// never held it), so after its first check that one waits for the periodic GC.
+type retiredAddr struct {
+	eni     string
+	owner   string
+	at      time.Time
+	checkAt time.Time
+	v6      net.IP
+}
+
+// retireLocked retires one resource's addresses, keyed by its IPv4 (its IPv6
+// when it has none). Caller holds f.mu.
+func (f *crdIPFactory) retireLocked(set zecTypes.IPSet, eni, owner string, at time.Time) {
+	key := set.GetIPv4()
+	if key == "" {
+		key = set.GetIPv6()
+	}
+	if key != "" {
+		f.retired[key] = retiredAddr{eni: eni, owner: owner, at: at, checkAt: at.Add(crdRetiredHold), v6: set.IPv6}
+	}
+}
+
+// startupVanished is the records of one interface status did not list at
+// startup, and when that was seen.
+type startupVanished struct {
+	since time.Time
+	pods  []vanishedPod
+}
+
+// sortStoredLocked returns the stored records the pool keeps at startup, with
+// their IPv4s. Records of addresses already given back are dropped; those on
+// an interface not reported or not built are retired, and GC names their pods
+// if the interface stays missing. Caller holds f.mu.
+func (f *crdIPFactory) sortStoredLocked(allocated map[string]zecTypes.NetResourceAllocated,
+	now time.Time) (map[string]zecTypes.NetResourceAllocated, map[string]bool) {
+	kept := map[string]zecTypes.NetResourceAllocated{}
+	recordedV4 := map[string]bool{}
+	for k, item := range allocated {
+		ri := item.Resource.GetResourceItem()
+		switch {
+		case f.releasing[ri.IPv4]:
+			log.Warnf("Stored record of %s names %s, which this node already gave back; dropping it", item.Owner, ri.IPv4)
+			continue
+		case statusENI(&f.status, ri.ENIId) == nil || f.enis[ri.ENIId] == nil:
+			log.Warnf("Stored record of %s is on interface %s, which is not reported for this node; retiring %s",
+				item.Owner, ri.ENIId, ri.IPv4)
+			f.retireLocked(zecTypes.IPSet{IPv4: net.ParseIP(ri.IPv4), IPv6: net.ParseIP(ri.IPv6)},
+				ri.ENIId, item.Owner, now)
+			if statusENI(&f.status, ri.ENIId) == nil {
+				sv := f.startupVanished[ri.ENIId]
+				if sv.since.IsZero() {
+					sv.since = now
+				}
+				sv.pods = append(sv.pods, vanishedPod{Owner: item.Owner, IPv4: ri.IPv4, ENI: ri.ENIId})
+				f.startupVanished[ri.ENIId] = sv
+			}
+			continue
+		}
+		kept[k] = item
+		recordedV4[ri.IPv4] = true
+	}
+	// Before anything is carved: an interface in status may already have the
+	// prefix a retired IPv6 came from.
+	for _, e := range f.enis {
+		f.reserveV6InUseLocked(e)
+	}
+	return kept, recordedV4
+}
+
+// retireUnrecordedLocked retires what live pods hold on interface id without a
+// stored record, so it is not adopted as free once the IPv6 prefix arrives.
+// Caller holds f.mu.
+func (f *crdIPFactory) retireUnrecordedLocked(id string, v4s []net.IP, recordedV4 map[string]bool,
+	livePodByIP map[string]string, livePodV6 map[string]net.IP, now time.Time) {
+	for _, ip := range v4s {
+		if owner, live := livePodByIP[ip.String()]; live && !recordedV4[ip.String()] {
+			log.Warnf("Address %s on %s is used by %s but has no stored record; retiring it", ip, id, owner)
+			f.retireLocked(zecTypes.IPSet{IPv4: ip, IPv6: livePodV6[owner]}, id, owner, now)
+		}
+	}
+}
+
+// crdRetiredHold is the least time an address stays retired: a pod deleted
+// moments ago may still be tearing its sandbox down, and its record's RPC may
+// be in flight while GC looks.
+const crdRetiredHold = crdMissingGrace
+
+// crdVanishedHooks are GC's questions about the pods on this node. All
+// optional: without addrUsers and podHolds no retired address is released and
+// no pod is named; without onVanished nobody is told.
+type crdVanishedHooks struct {
+	// addrUsers maps each address (v4 or v6) to the pod that may use it.
+	// Local reads only; called before f.mu is taken.
+	addrUsers func() (map[string]addrUser, error)
+	// podHolds tells what owner holds; an error means it could not tell.
+	// Unless offline it may call the API server; never called under f.mu.
+	podHolds func(owner string, offline bool) (podHold, error)
+	// onVanished is called after f.mu is released; it must only queue an event.
+	onVanished func(vanishedReport)
+}
+
+func (f *crdIPFactory) setVanishedHooks(h crdVanishedHooks) {
+	f.mu.Lock()
+	f.hooks = h
+	f.mu.Unlock()
+}
+
+// isRetiredLocked reports whether an IPv4 is retired. Caller holds f.mu.
+func (f *crdIPFactory) isRetiredLocked(ip string) bool {
+	_, ok := f.retired[ip]
+	return ok
 }
 
 func (f *crdIPFactory) Name() string { return zecTypes.NetResourceTypeEniIp }
@@ -384,7 +513,7 @@ func (f *crdIPFactory) heldLocked() int {
 	return n
 }
 
-// refusedLocked counts the addresses status lists that this node will never
+// refusedLocked counts the addresses status lists that this node will not
 // take (retired, or an interface's own address by the metadata service's
 // account) and is not giving back. The controlplane counts them as held, so
 // they are asked for too; otherwise every fill would fall short by that many.
@@ -399,7 +528,7 @@ func (f *crdIPFactory) refusedLocked() int {
 			if f.releasing[a.IP] {
 				continue
 			}
-			if f.retired[a.IP] || a.IP == f.metaPrimaryV4[es.ID] {
+			if f.isRetiredLocked(a.IP) || a.IP == f.metaPrimaryV4[es.ID] {
 				n++
 			}
 		}
@@ -532,10 +661,11 @@ func (f *crdIPFactory) syncENIs() {
 				cur.ENI = &cp
 			}
 			cur.Unlock()
+			f.reserveV6InUseLocked(cur)
 		} else {
 			e := &ENI{ENI: eni, ipStack: f.stack, ips: []*ENIIPRes{}}
-			e.reserveV6Locked(f.retiredV6[es.ID])
 			f.enis[es.ID] = e
+			f.reserveV6InUseLocked(e)
 		}
 		limitChanged := false
 		var scaler v1alpha1.Scaler
@@ -563,6 +693,40 @@ func (f *crdIPFactory) syncENIs() {
 		log.Infof("Interface %s (%s) is ready for pod addresses", es.ID, es.MAC)
 		f.broadcast()
 	}
+}
+
+// reserveV6InUseLocked keeps e from carving an IPv6 in its prefix that is
+// retired or held by another interface: the platform can hand a removed
+// interface's /96 to the next one, and every prefix is carved from the same
+// offset. Caller holds f.mu for writing and no ENI lock.
+func (f *crdIPFactory) reserveV6InUseLocked(e *ENI) {
+	e.Lock()
+	prefix := e.IPv6Net
+	e.Unlock()
+	if prefix == nil {
+		return
+	}
+	var ips []net.IP
+	for _, r := range f.retired {
+		if r.v6 != nil && prefix.Contains(r.v6) {
+			ips = append(ips, r.v6)
+		}
+	}
+	for _, o := range f.enis {
+		if o == e {
+			continue
+		}
+		o.Lock()
+		for _, r := range o.ips {
+			if v6 := r.IPSet.IPv6; v6 != nil && prefix.Contains(v6) {
+				ips = append(ips, v6)
+			}
+		}
+		o.Unlock()
+	}
+	e.Lock()
+	e.reserveV6Locked(ips)
+	e.Unlock()
 }
 
 // buildENI reads an interface's gateway and subnet CIDR from the metadata
@@ -654,7 +818,7 @@ func (f *crdIPFactory) takeNewLocked(n int) []*zecTypes.ENIIP {
 			if len(out) >= n {
 				break
 			}
-			if a.Owner != "" || held[a.IP] || f.releasing[a.IP] || f.retired[a.IP] ||
+			if a.Owner != "" || held[a.IP] || f.releasing[a.IP] || f.isRetiredLocked(a.IP) ||
 				a.IP == f.metaPrimaryV4[es.ID] {
 				continue
 			}
@@ -833,6 +997,7 @@ func (f *crdIPFactory) release(res *zecTypes.ENIIP, giveBack bool) error {
 	f.mu.Lock()
 	e, rec := f.findLocked(res)
 	if e == nil || rec == nil {
+		f.recheckRetiredLocked(res.IPSet.GetIPv4())
 		f.mu.Unlock()
 		return apiErr.ErrNotFound
 	}
@@ -862,6 +1027,17 @@ func (f *crdIPFactory) release(res *zecTypes.ENIIP, giveBack bool) error {
 		time.AfterFunc(time.Second, onCapacity)
 	}
 	return nil
+}
+
+// recheckRetiredLocked has GC check a retired address again: the pod using it
+// is being released, so it may be liftable. Not before crdRetiredHold, since
+// the caller deletes the pod's stored record after this returns and teardown
+// may still be running. Caller holds f.mu.
+func (f *crdIPFactory) recheckRetiredLocked(ip string) {
+	if r, ok := f.retired[ip]; ok {
+		r.checkAt = time.Now().Add(crdRetiredHold)
+		f.retired[ip] = r
+	}
 }
 
 func (f *crdIPFactory) Release(resource zecTypes.NetResource) error {
@@ -1005,33 +1181,118 @@ func (f *crdIPFactory) List() (map[zecTypes.ResStatus]map[string]zecTypes.NetRes
 	return list, nil
 }
 
-// GC settles the local view against the latest status, with no network call
-// (the pool is paused throughout):
+// GC settles the local view against the latest status (the pool is paused
+// throughout):
 //
-//   - an interface missing from status for crdMissingGrace is dropped, and
-//     the addresses the pool held on it are retired for good;
-//   - an address missing from status for crdMissingGrace is marked gone;
-//   - an address status reports that the pool may take is adopted, unless a
-//     Create is waiting for it.
+//   - an interface missing for crdMissingGrace is dropped, its addresses
+//     retired and their pods reported to onVanished (likewise one missing
+//     since startup);
+//   - a retired address no pod can still be using is released;
+//   - an address missing for crdMissingGrace is marked gone;
+//   - an address the pool may take is adopted, unless a Create waits for it.
 //
-// A spec change is left for runSync to write.
+// Only podHolds may leave the node (a cache miss, bounded, and no more once
+// one goes unanswered; before f.mu is taken). A spec change is left for
+// runSync to write.
 func (f *crdIPFactory) GC() error {
-	// Retiring addresses and dropping interfaces both move GetResourceLimit;
-	// told once f.mu is released (deferred first, so it runs last).
+	users, usersOK := f.addrUsers()
+	checked := f.retiredReleasable(users, usersOK)
+
+	// All of these move GetResourceLimit: the scaler, capacity and vanished
+	// callbacks run once f.mu is released (deferred first, so it runs last).
 	var limitChanged bool
+	var scaler v1alpha1.Scaler
+	var onScaler func(v1alpha1.Scaler)
 	var onCapacity func()
+	var onVanished func(vanishedReport)
+	var vanished []vanishedReport
 	defer func() {
-		if limitChanged && onCapacity != nil {
+		if onVanished != nil {
+			for _, v := range vanished {
+				onVanished(v)
+			}
+		}
+		if !limitChanged {
+			return
+		}
+		if onScaler != nil && scaler.Target > 0 {
+			onScaler(scaler)
+		}
+		if onCapacity != nil {
 			onCapacity()
 		}
 	}()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	oldLimit := f.limitLocked()
-	defer func() { limitChanged, onCapacity = f.limitLocked() != oldLimit, f.onCapacity }()
+	defer func() {
+		limitChanged, onCapacity, onVanished = f.limitLocked() != oldLimit, f.onCapacity, f.hooks.onVanished
+		scaler, onScaler = f.status.Scaler, f.onScaler
+	}()
 	f.excludedGCDue = false // the pool's GC, around this call, takes the idle ones
 	now := time.Now()
 	f.stampMissingLocked(now)
+
+	for ip, c := range checked {
+		// Only the retirement that was checked: one made again meanwhile (the
+		// number retired anew off another vanished interface) has a new pod,
+		// and a recheck asked for meanwhile still stands.
+		r, ok := f.retired[ip]
+		if !ok || !r.at.Equal(c.at) {
+			continue
+		}
+		if !c.release {
+			if r.checkAt.Equal(c.checkAt) {
+				r.checkAt = time.Time{}
+				f.retired[ip] = r
+			}
+			continue
+		}
+		log.Infof("Address %s, retired off interface %s, is no longer used by any pod on this node; "+
+			"it can be taken again", ip, r.eni)
+		delete(f.retired, ip)
+		if r.v6 != nil {
+			for _, e := range f.enis {
+				e.Lock()
+				e.releaseV6Locked([]net.IP{r.v6})
+				e.Unlock()
+			}
+		}
+		f.specDirty = true
+	}
+
+	for id, sv := range f.startupVanished {
+		switch {
+		case statusENI(&f.status, id) != nil || f.enis[id] != nil:
+			// Back: one omission in the status the daemon started on. Once
+			// built, the drop below reports it if it goes again, these pods
+			// included, even before a pass here has seen it listed.
+			delete(f.startupVanished, id)
+		case now.Sub(sv.since) > crdMissingGrace:
+			// Named from the records read at startup, so only pods whose
+			// address still names them (when that can be read): one deleted
+			// while the daemon was down is gone, its teardown run once the
+			// daemon was back, and its name may now be another pod's.
+			v := vanishedReport{ENI: id, Known: true}
+			for _, p := range sv.pods {
+				if usersOK && users[p.IPv4].owner != p.Owner {
+					continue
+				}
+				v.Pods = append(v.Pods, p)
+				if p.IPv4 != "" {
+					v.Held = append(v.Held, p.IPv4)
+				}
+			}
+			if len(v.Pods) > 0 {
+				log.Warnf("Interface %s, which stored records name, has not been reported for this node since startup", id)
+				vanished = append(vanished, v)
+			} else {
+				log.Infof("Interface %s has not been reported for this node since startup; "+
+					"the pods its stored records named are gone", id)
+			}
+			delete(f.startupVanished, id)
+		}
+	}
 
 	for id, e := range f.enis {
 		if since, missing := f.eniMissingSince[id]; missing {
@@ -1040,16 +1301,31 @@ func (f *crdIPFactory) GC() error {
 			}
 			log.Warnf("Interface %s has not been reported for this node for %s; dropping it",
 				id, now.Sub(since).Round(time.Second))
+			v := vanishedReport{ENI: id, Known: usersOK}
+			// Retired off it earlier (at startup, say), so not in e.ips, yet
+			// the pod may still be using it. Before e.ips are retired below.
+			for ip, r := range f.retired {
+				if r.eni == id && r.owner != "" {
+					v.Held = append(v.Held, ip)
+					v.Pods = append(v.Pods, vanishedPod{Owner: r.owner, IPv4: ip, ENI: id})
+				}
+			}
 			e.Lock()
 			for _, r := range e.ips {
-				if r.IPSet.IPv4 != nil {
-					f.retired[r.IPSet.IPv4.String()] = true
-				}
-				if r.IPSet.IPv6 != nil {
-					f.retiredV6[id] = append(f.retiredV6[id], r.IPSet.IPv6)
+				owner := users[r.IPSet.GetIPv4()].owner
+				f.retireLocked(r.IPSet, id, owner, now)
+				if ip := r.IPSet.GetIPv4(); ip != "" {
+					v.Held = append(v.Held, ip)
+					if owner != "" {
+						v.Pods = append(v.Pods, vanishedPod{Owner: owner, IPv4: ip, ENI: id})
+					}
 				}
 			}
 			e.Unlock()
+			// Known idle addresses tell nobody anything; unknown ones might.
+			if len(v.Pods) > 0 || (!v.Known && len(v.Held) > 0) {
+				vanished = append(vanished, v)
+			}
 			delete(f.enis, id)
 			delete(f.metaPrimaryV4, id)
 			delete(f.eniMissingSince, id)
@@ -1082,6 +1358,91 @@ func (f *crdIPFactory) GC() error {
 	return nil
 }
 
+// addrUsers asks the addrUsers hook, logging a failure. ok is false when
+// there is no answer: GC then attributes no address to a pod and releases no
+// retired one.
+func (f *crdIPFactory) addrUsers() (map[string]addrUser, bool) {
+	f.mu.RLock()
+	fn := f.hooks.addrUsers
+	f.mu.RUnlock()
+	if fn == nil {
+		return nil, false
+	}
+	users, err := fn()
+	if err != nil {
+		log.Warnf("Cannot tell which pods use which addresses on this node: %v", err)
+		return nil, false
+	}
+	return users, true
+}
+
+// retiredCheck is GC's verdict on one retirement, with the stamps it saw:
+// checkAt is the due check this pass consumed, zero if none was due.
+type retiredCheck struct {
+	at, checkAt time.Time
+	release     bool
+}
+
+// retiredReleasable checks every retirement past crdRetiredHold. Released is
+// one no record names (teardown needs it to remove host rules) and neither its
+// recorded nor its reported pod may still use. podHolds is asked without f.mu,
+// once per owner; after the first owner it cannot tell about, only the cache
+// is asked: this runs with the pool paused, and the API server is likely down.
+func (f *crdIPFactory) retiredReleasable(users map[string]addrUser, usersOK bool) map[string]retiredCheck {
+	f.mu.RLock()
+	holds := f.hooks.podHolds
+	now := time.Now()
+	type cand struct {
+		ip string
+		r  retiredAddr
+	}
+	var cands []cand
+	for ip, r := range f.retired {
+		if now.Sub(r.at) >= crdRetiredHold {
+			cands = append(cands, cand{ip, r})
+		}
+	}
+	f.mu.RUnlock()
+
+	type answer struct {
+		h   podHold
+		err error
+	}
+	asked := map[string]answer{}
+	offline := false
+	heldBy := func(owner, ip string) bool {
+		a, ok := asked[owner]
+		if !ok {
+			a.h, a.err = holds(owner, offline)
+			if a.err != nil && !offline {
+				log.Warnf("Cannot confirm whether pod[%s] still uses %s, keeping it retired: %v; "+
+					"retired addresses whose pods are not cached wait for the next GC", owner, ip, a.err)
+				offline = true
+			}
+			asked[owner] = a
+		}
+		return a.err != nil || a.h.holds(ip)
+	}
+	out := map[string]retiredCheck{}
+	for _, c := range cands {
+		check := retiredCheck{at: c.r.at}
+		if !c.r.checkAt.IsZero() && !now.Before(c.r.checkAt) {
+			check.checkAt = c.r.checkAt // due: looked at now, so GC clears it
+		}
+		if usersOK && holds != nil && !users[c.ip].recorded {
+			check.release = true
+			for _, owner := range []string{c.r.owner, users[c.ip].owner} {
+				if owner != "" && heldBy(owner, c.ip) {
+					check.release = false
+					break
+				}
+			}
+		}
+		out[c.ip] = check
+	}
+	return out
+}
+
 // takeExcludedLocked takes what status lists on an Excluded secondary and the
 // pool does not hold, IPv4 alone and marked errENIExcluded, so the pool's GC
 // gives it back: left alone it would be released by no one, and the
@@ -1106,7 +1467,7 @@ func (f *crdIPFactory) takeExcludedLocked() {
 		}
 		e.Lock()
 		for _, a := range es.IPv4 {
-			if held[a.IP] || f.releasing[a.IP] || f.retired[a.IP] || a.IP == f.metaPrimaryV4[es.ID] {
+			if held[a.IP] || f.releasing[a.IP] || f.isRetiredLocked(a.IP) || a.IP == f.metaPrimaryV4[es.ID] {
 				continue
 			}
 			if _, unsettled := f.unsettled[a.IP]; unsettled {
@@ -1165,10 +1526,21 @@ func (f *crdIPFactory) stampMissingLocked(now time.Time) {
 }
 
 // gcDueLocked reports whether GC has something to act on: an interface or an
-// address missing for longer than crdMissingGrace and not yet handled.
+// address missing for longer than crdMissingGrace and not yet handled, one
+// missing since startup to report, or a retirement due a check (checkAt).
 func (f *crdIPFactory) gcDueLocked(now time.Time) bool {
 	if f.excludedGCDue {
 		return true
+	}
+	for _, r := range f.retired {
+		if !r.checkAt.IsZero() && !now.Before(r.checkAt) {
+			return true
+		}
+	}
+	for _, sv := range f.startupVanished {
+		if now.Sub(sv.since) > crdMissingGrace {
+			return true
+		}
 	}
 	for id, e := range f.enis {
 		if since, missing := f.eniMissingSince[id]; missing {
@@ -1198,7 +1570,7 @@ func (f *crdIPFactory) gcDueLocked(now time.Time) bool {
 //     interface's share while the pool and the device plugin count what is
 //     held there as used, so the room for new pods would shrink twice. Idle
 //     ones count until the pool's GC gives them back (see excludedGCDue);
-//   - less the addresses this node will never take (refusedLocked): they fill
+//   - less the addresses this node will not take (refusedLocked): they fill
 //     slots allocatable counts as free.
 func (f *crdIPFactory) GetResourceLimit() int {
 	f.mu.RLock()

@@ -258,7 +258,7 @@ func (c *OpenApiErrCodeChain) ErrChainEqual(err error) bool {
 
 type EventInfoField struct {
 	Key   string
-	Value interface{}
+	Value any
 }
 
 func (f *EventInfoField) String() string {
@@ -311,12 +311,12 @@ func RecordOpenAPIErrEvent(err error, fields ...EventInfoField) {
 	}
 	errCode := respErr.GetCode()
 
-	fieldsInfo := ""
+	var fieldsInfo strings.Builder
 	for _, field := range fields {
-		fieldsInfo += field.String()
-		fieldsInfo += " "
+		fieldsInfo.WriteString(field.String())
+		fieldsInfo.WriteString(" ")
 	}
-	fmtInfo := fmt.Sprintf("%s, %s", errCode, fieldsInfo)
+	fmtInfo := fmt.Sprintf("%s, %s", errCode, fieldsInfo.String())
 	if respErr.GetRequestId() != "" {
 		fmtInfo = fmt.Sprintf("%s RequestId: %s", fmtInfo, respErr.GetRequestId())
 	}

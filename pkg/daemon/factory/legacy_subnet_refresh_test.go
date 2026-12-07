@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	zecCom "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/common"
 	zecApi "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/zec20250901"
 
 	"github.com/zenlayer/zenlayer-vpc-cni-k8s/pkg/daemon/types"
@@ -19,12 +18,12 @@ const legacySubnetID = "subnet-legacy"
 // handful in use.
 func roomySubnet(id string) *zecApi.SubnetInfo {
 	return &zecApi.SubnetInfo{
-		SubnetId:         zecCom.String(id),
-		VpcId:            zecCom.String(testVpcID),
-		RegionId:         zecCom.String(testRegionID),
-		CidrBlock:        zecCom.String("10.0.0.0/20"),
-		GatewayIpAddress: zecCom.String("10.0.0.1"),
-		UsageIpv4Count:   zecCom.Integer(5),
+		SubnetId:         new(id),
+		VpcId:            new(testVpcID),
+		RegionId:         new(testRegionID),
+		CidrBlock:        new("10.0.0.0/20"),
+		GatewayIpAddress: new("10.0.0.1"),
+		UsageIpv4Count:   new(5),
 	}
 }
 

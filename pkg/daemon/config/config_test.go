@@ -708,8 +708,6 @@ func setSecretPaths(t *testing.T, ak, sk *string) (akPath, skPath string) {
 	return akPath, skPath
 }
 
-func strptr(s string) *string { return &s }
-
 func TestLoadCredentialFromSecret(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -722,8 +720,8 @@ func TestLoadCredentialFromSecret(t *testing.T) {
 	}{
 		{
 			name:   "secret files win over the configmap",
-			akFile: strptr("file-ak"),
-			skFile: strptr("file-sk"),
+			akFile: new("file-ak"),
+			skFile: new("file-sk"),
 			cfgAK:  "cm-ak",
 			cfgSK:  "cm-sk",
 			wantAK: "file-ak",
@@ -731,8 +729,8 @@ func TestLoadCredentialFromSecret(t *testing.T) {
 		},
 		{
 			name:   "secret files populate empty configmap values",
-			akFile: strptr("file-ak"),
-			skFile: strptr("file-sk"),
+			akFile: new("file-ak"),
+			skFile: new("file-sk"),
 			wantAK: "file-ak",
 			wantSK: "file-sk",
 		},
@@ -754,7 +752,7 @@ func TestLoadCredentialFromSecret(t *testing.T) {
 		},
 		{
 			name:   "only the ak file is mounted",
-			akFile: strptr("file-ak"),
+			akFile: new("file-ak"),
 			skFile: nil,
 			cfgAK:  "cm-ak",
 			cfgSK:  "cm-sk",
@@ -764,7 +762,7 @@ func TestLoadCredentialFromSecret(t *testing.T) {
 		{
 			name:   "only the sk file is mounted",
 			akFile: nil,
-			skFile: strptr("file-sk"),
+			skFile: new("file-sk"),
 			cfgAK:  "cm-ak",
 			cfgSK:  "cm-sk",
 			wantAK: "cm-ak",
@@ -773,23 +771,23 @@ func TestLoadCredentialFromSecret(t *testing.T) {
 		{
 			// kubectl create secret --from-file keeps the trailing newline.
 			name:   "trailing newline is trimmed",
-			akFile: strptr("file-ak\n"),
-			skFile: strptr("file-sk\r\n"),
+			akFile: new("file-ak\n"),
+			skFile: new("file-sk\r\n"),
 			wantAK: "file-ak",
 			wantSK: "file-sk",
 		},
 		{
 			name:   "surrounding whitespace is trimmed",
-			akFile: strptr("  file-ak  \n\n"),
-			skFile: strptr("\tfile-sk\t"),
+			akFile: new("  file-ak  \n\n"),
+			skFile: new("\tfile-sk\t"),
 			wantAK: "file-ak",
 			wantSK: "file-sk",
 		},
 		{
 			// An empty mount must not blank out a working configmap value.
 			name:   "empty file is ignored",
-			akFile: strptr(""),
-			skFile: strptr(""),
+			akFile: new(""),
+			skFile: new(""),
 			cfgAK:  "cm-ak",
 			cfgSK:  "cm-sk",
 			wantAK: "cm-ak",
@@ -797,8 +795,8 @@ func TestLoadCredentialFromSecret(t *testing.T) {
 		},
 		{
 			name:   "whitespace only file is ignored",
-			akFile: strptr("   \n\t "),
-			skFile: strptr("\n"),
+			akFile: new("   \n\t "),
+			skFile: new("\n"),
 			cfgAK:  "cm-ak",
 			cfgSK:  "cm-sk",
 			wantAK: "cm-ak",
@@ -806,8 +804,8 @@ func TestLoadCredentialFromSecret(t *testing.T) {
 		},
 		{
 			name:   "inner whitespace is preserved",
-			akFile: strptr("file ak\n"),
-			skFile: strptr("file/sk+with=padding==\n"),
+			akFile: new("file ak\n"),
+			skFile: new("file/sk+with=padding==\n"),
 			wantAK: "file ak",
 			wantSK: "file/sk+with=padding==",
 		},
@@ -882,7 +880,7 @@ func TestLoadCredentialFromSecretUnreadablePathIsAnError(t *testing.T) {
 // The end-to-end contract LoadConfig relies on: credentials arriving only from
 // the Secret are enough to pass validation.
 func TestSecretOnlyCredentialsPassValidation(t *testing.T) {
-	setSecretPaths(t, strptr("file-ak\n"), strptr("file-sk\n"))
+	setSecretPaths(t, new("file-ak\n"), new("file-sk\n"))
 
 	c := validConfig()
 	c.CredentialAccessKeyId = ""

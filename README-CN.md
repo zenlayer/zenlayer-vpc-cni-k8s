@@ -67,7 +67,7 @@ kubectl create secret -n kube-system generic zenlayer-cni-access-key \
 
 # 2. 安装。下面每个 --set 都是必填的，缺少任意一个都会导致渲染失败。
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -359,7 +359,7 @@ controlplane 也接受放在同一目录中的临时（STS）凭证：键为 `Ac
 
 ```sh
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -394,8 +394,28 @@ helm install zenlayer-vpc-cni \
   从 1.0.0 升级请按 [docs/deploy-direct-cn.md](docs/deploy-direct-cn.md) §3.4 操作。
 - `ZecNode` CRD 位于 chart 的 `crds/` 目录，helm 只在**首次安装**时安装它，升级时不会更新。
   升级 chart 前，请先手动应用新版 CRD：
-  `helm pull oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 --untar`，
-  然后执行 `kubectl apply --server-side -f zenlayer-vpc-cni/crds/zecnodes.yaml`。
+  `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 | kubectl apply --server-side -f -`。
+- 升级 2.x 版本的 release：
+
+  ```sh
+  helm get values zenlayer-vpc-cni -n kube-system    # 显式设置过的值
+  helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+    | kubectl apply --server-side -f -
+  helm upgrade zenlayer-vpc-cni oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni \
+    --version 2.0.2 --namespace kube-system --reset-then-reuse-values
+  ```
+
+  `--reset-then-reuse-values` 会保留该 release 显式设置的所有值，即第一条命令列出的值，
+  无论来自 `--set` 还是 values 文件，也无论是安装时还是之前某次升级时设置的（例如从 1.x
+  升级时传入的 `image.tag`）。列表中有 `image.tag` 时，需要再加上 `--set image.tag=v2.0.2`；
+  有 `controlplane.deployment.image` 时，也要把它改成 2.0.2 的 controlplane 镜像。否则
+  chart 升级了，镜像却仍停留在旧版本。升级后确认镜像为 `v2.0.2`（controlplane 运行在本集群时
+  才会列出）：
+
+  ```sh
+  kubectl -n kube-system get ds,deploy -l 'app in (zenlayer-vpc-cni,zenlayer-vpc-cni-controlplane)' \
+    -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image'
+  ```
 - controlplane 使用独立的镜像 `<image.repository>-controlplane`（tag 相同），节点镜像中不包含它。
   使用镜像仓库代理或离线安装时，需要准备这两个镜像。
 
@@ -416,7 +436,7 @@ helm install zenlayer-vpc-cni \
 
 ```sh
 helm template zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --kube-version 1.30.0 \
   --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
   --set zec.ipamType=crd \
@@ -583,7 +603,7 @@ daemon 在分配地址前会先比较本节点已记录的 Pod 数与容量上�
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `image.repository` | `docker.io/zenlayer1/zeccni` | init 容器与 `zec-ipam` 的镜像。controlplane 的镜像是这个名字加 `-controlplane`，tag 相同。 |
-| `image.tag` | `v2.0.1` | 镜像 tag，两个镜像共用。 |
+| `image.tag` | `v2.0.2` | 镜像 tag，两个镜像共用。 |
 | `image.pullPolicy` | `IfNotPresent` | 镜像拉取策略。 |
 | `zec.vpcID` | `""` | `controlplane.deployment.enabled` 时**必填**（direct 模式同样必填）；使用 `controlplane.platformUser` 时不生效。Zenlayer VPC ID。所有子网都必须属于它。 |
 | `zec.subnetIDs` | `[]` | 必填条件同 `zec.vpcID`。Pod IP 只来自这些子网，插件新建的网卡也创建在这些子网中。节点主网卡所在子网在其中时，主网卡也参与分配；否则不参与，节点可放置的 Pod 数会减少主网卡对应的那一份（参见[容量规划](#容量规划)）。从旧版本升级时，主网卡子网不在列表中的存量节点会减少这一份容量，随主网卡上的 Pod 退出而逐步生效（地址随 Pod 一起释放；空闲地址的处理参见[容量规划](#容量规划)）。没有其他网卡能够服务 Pod 时，节点将无法放置任何 Pod（crd 模式下 `ALLOCATION` 为 `NoPodInterface`）。最多 5 个，且须位于同一个 VPC 中。 |
@@ -755,7 +775,8 @@ controlplane 一旦不存在，就没有任何机制执行该清理；direct 模
 
 | 目标 | 作用 |
 | --- | --- |
-| `make help` | 打印解析后的构建变量和可用的 make 目标。 |
+| `make help` | 列出各个 make 目标及一行说明；直接执行 `make` 也是这个。 |
+| `make env` | 打印解析后的构建变量：版本、镜像名、链接参数、构建参数。 |
 | `make bin` | 执行 `go mod tidy`，然后将 `zec-cni`、`zec-ipam`、`zec-controlplane` 构建到 `output/`（`CGO_ENABLED=0 GOOS=linux`）。 |
 | `make zec-cni` / `make zec-ipam` / `make zec-controlplane` | 只构建其中一个二进制。 |
 | `make pkg` | 在 `bin` 的基础上，将 bootstrap 脚本一并复制到 `output/`。 |
@@ -765,7 +786,8 @@ controlplane 一旦不存在，就没有任何机制执行该清理；direct 模
 | `make chart-template` | 填入必填值后渲染 chart。 |
 | `make chart` | 先 lint，再 `helm package` 到 `output/charts/`。 |
 | `make all` | `pkg` + `image` + `image-controlplane` + `chart`。 |
-| `make tidy` | `go mod tidy`。 |
+| `make tidy` | 执行 `go mod tidy`，与 CI 的检查一致；不升级任何依赖。 |
+| `make vet` | 针对 `linux/amd64` 依次执行 `go fix`、`gofmt`（不含生成代码 `rpc/`）和 `go vet`。`go fix` 与 `gofmt` 会直接改写文件，执行后请检查 diff。 |
 | `make clean` | 执行 `go clean`，删除 `output/`，并删除构建出的两个镜像。 |
 
 常用变量：`OUTPUT`（默认 `output`）、`IMAGE_NAME`（`docker.io/zenlayer1/zeccni`）、
@@ -830,8 +852,8 @@ kubectl describe zn <节点>     # 完整的 conditions、网卡与地址
 | 列 / condition | 含义 |
 | --- | --- |
 | `READY` / `REASON` | 只反映节点本身的状态：实例已核验、网卡清单已知即为 `True`。分配失败**不会**改变它。 |
-| `ALLOCATION` | `IPAllocationFailed` 的 reason。`Satisfied` 表示需求已满足；否则为失败原因：controlplane 自行判定的 `ENIQuotaReached`（实例网卡数已满）、`NoAvailableSubnet`（没有可用的 Pod 子网）、`IPv6PrefixRefused`（平台拒绝为网卡分配 IPv6 前缀）、`NoPodInterface`（仅 crd 模式：主网卡因所在子网不是 Pod 子网而被排除，且没有其他网卡能够服务 Pod，即 ENI 配额已满，或已被不纳管的 ENI、被平台拒绝分配 IPv6 前缀的网卡占满；处理方法是将节点所在子网加入 `zec.subnetIDs`），或来自 OpenAPI 错误、与下表 Node 事件同名的原因（如 `InsufficientIpInSubnet`、`VpcResourceQuotaExceeded`、`CredentialServiceAbnormal`、`OpenApiUnreachable`）。其余平台拒绝显示为 `AllocationError`，message 中带有平台错误码。 |
-| `InstanceVerified` condition | 节点与实例的绑定。`False` 时 daemon 不会开始服务，reason 说明原因：`IdentityClaimMissing`、`ProviderIDMissing`、`ProviderIDUnparseable`、`IdentityMismatch`、`InstanceNotFound`、`InstanceAmbiguous`、`BoundToOtherInstance`（参见[安全](#安全地运行-zecipamtypecrd)）。无法查询平台时，reason 为对应的平台事件原因（`CredentialServiceAbnormal`、`OpenApiUnreachable`、`OpenApiFlowLimit` 等），或 `AllocationError`（message 中带有平台错误码）；已经为 `True` 的保持不变，直到平台给出答复。 |
+| `ALLOCATION` | `IPAllocationFailed` 的 reason。`Satisfied` 表示需求已满足；否则为失败原因：controlplane 自行判定的 `ENIQuotaReached`（实例网卡数已满）、`NoAvailableSubnet`（没有可用的 Pod 子网）、`IPv6PrefixRefused`（平台拒绝为网卡分配 IPv6 前缀）、`NoPodInterface`（仅 crd 模式：主网卡因所在子网不是 Pod 子网而被排除，且没有其他网卡能够服务 Pod，即 ENI 配额已满，或已被不纳管的 ENI、被平台拒绝分配 IPv6 前缀的网卡占满；处理方法是将节点所在子网加入 `zec.subnetIDs`）、`PlatformReadFailed`（参见下文 Node 事件），或来自 OpenAPI 错误、与下表 Node 事件同名的原因（如 `InsufficientIpInSubnet`、`VpcResourceQuotaExceeded`、`CredentialServiceAbnormal`、`OpenApiUnreachable`）。其余平台拒绝显示为 `AllocationError`，message 中带有平台错误码。 |
+| `InstanceVerified` condition | 节点与实例的绑定。`False` 时 daemon 不会开始服务，reason 说明原因：`IdentityClaimMissing`、`ProviderIDMissing`、`ProviderIDUnparseable`、`IdentityMismatch`、`InstanceNotFound`、`InstanceAmbiguous`、`BoundToOtherInstance`（参见[安全](#安全地运行-zecipamtypecrd)）。无法查询平台时，reason 为对应的平台事件原因（`CredentialServiceAbnormal`、`OpenApiUnreachable`、`OpenApiFlowLimit` 等），或 `AllocationError`（message 中带有平台错误码）；已经为 `True` 的保持不变，直到平台给出答复。`PlatformReadFailed` 同样如此：平台列出了该节点的实例，却不带主网卡；平台列出的实例一定带主网卡，因此视为读取失败。平台没有列出的实例报 `InstanceNotFound`；对已校验、且 daemon 仍声明是该实例的节点，只有 Node 的 `Ready` condition 为 `Unknown` 时才解绑，在此之前保持 `True`。 |
 | 某个节点没有 `ZecNode` | controlplane 未在运行，或尚未处理到该节点。 |
 
 **controlplane。** Secret（`zec.secretName`）不存在或名称不正确时，controlplane 的 Pod 停留在
@@ -850,7 +872,7 @@ kubectl -n kube-system logs deploy/zenlayer-vpc-cni-controlplane
 | `waiting for OpenAPI credentials` | Secret 已挂载，但无法读取其中的键：键不是 `AccessKeyID` / `AccessKeyPassword`，或值为空。对临时凭证（存在 `SecurityToken` 键）：`AccessKeySecret`、`SecurityToken` 或 `Expiration` 缺失或为空，或 `Expiration` 不是 RFC 3339 格式。 |
 | `waiting for the pod subnets` | 查询子网失败：OpenAPI 拒绝了凭证或无法访问、子网不存在或不属于 `zec.vpcID`，或 `zec.ipStack=dual` 而某个子网没有 IPv6 CIDR。日志中给出具体原因。 |
 | `waiting for the cluster id` | 无法读取 `kube-system` 命名空间（使用其 UID 作为集群 id）：RBAC 缺失或 apiserver 不可达。 |
-| `waiting for the ZecNode CRD` | CRD 未安装。请从 chart 中安装：`helm pull oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 --untar`，然后执行 `kubectl apply --server-side -f zenlayer-vpc-cni/crds/zecnodes.yaml`。 |
+| `waiting for the ZecNode CRD` | CRD 未安装。请从 chart 中安装：`helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \| kubectl apply --server-side -f -`。 |
 | `credential invalid` / `openapi unreachable` / `clock skew: request signatures rejected` | 运行中出现的全局故障：凭证被拒、无法访问 OpenAPI、controlplane 所在节点时钟偏差过大。同时记录在各节点 `ZecNode` 的 `ALLOCATION` 列和 Node 事件中。 |
 
 IPv6 计费参数不合法（如 `ByTrafficPackage` 缺少 `ipv6PackageSize`）时，controlplane 启动后立即退出，
@@ -870,10 +892,10 @@ IPv6 计费参数不合法（如 `ByTrafficPackage` 缺少 `ipv6PackageSize`）�
 direct 模式特有的启动失败参见 [docs/deploy-direct-cn.md](docs/deploy-direct-cn.md) §6。
 
 **Node 事件。** 导致 Pod 无法获得地址的故障会以 Warning 事件记录在 Node 上，无需查看 Pod 日志即可查到：
-OpenAPI 相关的事件（下表中除 `DaemonStartFailed` 与 `InterfaceExcluded` 外的各项，以及上文
-`InstanceVerified` 的失败原因）由 controlplane 写入，同一原因只记录一次；另外两项由 daemon 写入：
-`DaemonStartFailed`（Warning），daemon 处于 `CrashLoopBackOff` 时同样可见；`InterfaceExcluded`
-是 **Normal** 事件。
+OpenAPI 相关的事件（下表中除 `DaemonStartFailed`、`InterfaceVanished` 与 `InterfaceExcluded` 外的各项，
+以及上文 `InstanceVerified` 的失败原因）由 controlplane 写入，同一原因只记录一次；另外三项由 daemon 写入：
+`DaemonStartFailed`（Warning），daemon 处于 `CrashLoopBackOff` 时同样可见；`InterfaceVanished`（Warning）；
+`InterfaceExcluded` 是 **Normal** 事件。
 `kubectl describe node <node>` 也会列出这些事件；需要过滤时：
 
 ```sh
@@ -889,6 +911,8 @@ kubectl get events -n default --field-selector involvedObject.kind=Node,involved
 | `AttachENIFailed` | 新建的 ENI 挂载到实例失败，message 中带有 attach 的错误以及该 ENI 是否已释放。 |
 | `DaemonStartFailed` | daemon 启动失败，如配置错误、等待 Cilium agent 超时；message 即 daemon 退出时的错误。daemon 连接到 API server 之前的失败不会留下事件。 |
 | `VpcResourceQuotaExceeded` / `InsufficientIpInSubnet` / `OpenApiFlowLimit` | 账号配额已满 / Pod 子网地址耗尽 / OpenAPI 限流。 |
+| `PlatformReadFailed` | crd 模式：平台查不到该节点实例的任何网卡，或者列出的实例不带主网卡。运行中的实例一定带主网卡，因此视为读取失败，不做任何操作。出现在读网卡时：节点保留上一次读到的网卡并保持已校验状态，controlplane 会继续重试；查不到任何网卡时，只有 Node 的 `Ready` condition 为 `Unknown`（kubelet 已停止上报；`kubectl describe node` 中显示为 `Unknown`，`kubectl get nodes` 中显示为 `NotReady`）、并且平台也不再列出该实例，才认定实例已删除（报 `InstanceNotFound`，随后解绑）。出现在身份校验时：已校验的节点保持已校验，只记录在 controlplane 日志中；尚未校验的节点保持 `InstanceVerified=False`，reason 为这一项，直到平台给出完整答复。 |
+| `InterfaceVanished` | crd 模式：某块网卡上有 Pod 在使用的地址，但这块网卡已不再出现在本节点的上报中。message 中列出网卡和这些 Pod（列不下的部分只给出数量；完整列表见该节点 daemon 的日志：`kubectl -n kube-system logs -c zec-ipam $(kubectl -n kube-system get pod -l app=zenlayer-vpc-cni --field-selector spec.nodeName=<node> -o name)`）；无法确定是哪些 Pod 在用时，改为列出该网卡上持有的地址。先确认这块网卡是否还挂在实例上：若已被卸载或删除，这些 Pod 已没有可用的网络，需要重建，在它们被重建之前，这些地址在本节点上一直不可再用；若仍挂着、只是不再被纳管（打了 `zenlayer:cni:no-manage=true` 标签；或者对非插件创建的网卡，所在子网已从 `zec.subnetIDs` 中移除，或 `zec.manageUntaggedENI` 改成了 `false`），Pod 不受影响。该事件在网卡从上报中消失时记录；此后只要网卡仍未出现、这些 Pod 也还在，daemon 每次启动约一分钟后会再记录一次。事件随集群的事件保留时间（默认一小时）过期，daemon 日志中仍保留。 |
 | `InterfaceExcluded` | direct 模式：某块网卡（主网卡，或所在子网后来被移除的网卡）的子网不在 `zec.subnetIDs` 中，它不服务新 Pod，参见[容量规划](#容量规划)。无论是否影响容量都会记录：节点通常仍依靠辅助网卡保有正常容量。这是 **Normal** 事件，上文带 `type=Warning` 的过滤无法看到它。crd 模式下，同一情形表现为 `kubectl describe zn` 中该网卡的 `Excluded` 状态；节点因此无法放置任何 Pod 时为 `NoPodInterface`。 |
 
 **Pod 卡在 `ContainerCreating`。** 首先确认节点上存在 `/opt/cni/bin/zec-cni`（由 init 容器

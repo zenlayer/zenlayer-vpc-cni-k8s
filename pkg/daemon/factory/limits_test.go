@@ -84,7 +84,7 @@ func TestGetLimitCaches(t *testing.T) {
 		return InstanceLimitsAttr{ENIQuota: 4, IPv4MaxPerENI: 30}, nil
 	}, time.Hour)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		got, err := p.GetLimit(context.Background(), "z4a.large", 16)
 		if err != nil {
 			t.Fatal(err)
@@ -136,14 +136,12 @@ func TestGetLimitSingleflight(t *testing.T) {
 	}, time.Hour)
 
 	var wg sync.WaitGroup
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			if _, err := p.GetLimit(context.Background(), "z4a.8xlarge", 32); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	time.Sleep(50 * time.Millisecond)
 	close(release)

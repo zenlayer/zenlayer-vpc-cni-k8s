@@ -354,11 +354,11 @@ func TestCountIsRaceFree(t *testing.T) {
 	waitFor(t, func() bool { return len(stream.recorded()) >= 1 })
 
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		wg.Add(1)
 		go func(base int) {
 			defer wg.Done()
-			for n := 0; n < 25; n++ {
+			for n := range 25 {
 				p.Update(base*100 + n + 1)
 				_ = p.getCount()
 			}

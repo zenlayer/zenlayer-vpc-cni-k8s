@@ -655,7 +655,7 @@ func TestCRDLimitLessRefused(t *testing.T) {
 	f, _ := newTestFactory(t, types.IPStackIPv4, readyStatus(
 		eniStatus("eni-p", "02:00:00:00:00:aa", "10.0.0.2", "10.0.0.10", "10.0.0.11")))
 	f.mu.Lock()
-	f.retired["10.0.0.11"] = true
+	f.retired["10.0.0.11"] = retiredAddr{}
 	f.mu.Unlock()
 	if got := f.GetResourceLimit(); got != 9-1 {
 		t.Fatalf("limit %d, want %d", got, 9-1)

@@ -242,7 +242,7 @@ func TestInitENIReleasesTheInterfaceOnEveryFailure(t *testing.T) {
 					"as it ordered, so anything else either wedges it in receiveRes or leaves a "+
 					"stray result for the next caller", results, promised)
 			}
-			for i := 0; i < results; i++ {
+			for i := range results {
 				if res := <-f.eniIpReceiver; res.err == nil {
 					t.Errorf("result %d carries no error, but init failed", i)
 				}
@@ -294,7 +294,7 @@ func TestInitENIKeepsTheInterfaceWhenItSucceeds(t *testing.T) {
 	if got := len(f.eniIpReceiver); got != promised {
 		t.Errorf("emitted %d results for %d promised orders", got, promised)
 	}
-	for i := 0; i < promised; i++ {
+	for i := range promised {
 		res := <-f.eniIpReceiver
 		if res.err != nil {
 			t.Errorf("result %d carries an error on a successful init: %v", i, res.err)

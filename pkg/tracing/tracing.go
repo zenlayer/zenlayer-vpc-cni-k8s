@@ -101,20 +101,20 @@ func (t *Tracer) RecordNodeEvent(eventType, reason, message string) error {
 	return nil
 }
 
-// maxEventMessage bounds an event message. A platform error can carry a whole
+// MaxEventMessage bounds an event message. A platform error can carry a whole
 // response body -- a gateway's HTML page, say -- and the event is read in
 // `kubectl describe`, where the first lines are what matters; the full text
 // stays in the log. Applied where events are written (pkg/k8s, the
 // controlplane), once: cutting an already cut message would mark it twice.
-const maxEventMessage = 512
+const MaxEventMessage = 512
 
-// TruncateMessage cuts msg to maxEventMessage runes for an event.
+// TruncateMessage cuts msg to MaxEventMessage runes for an event.
 func TruncateMessage(msg string) string {
 	r := []rune(msg)
-	if len(r) <= maxEventMessage {
+	if len(r) <= MaxEventMessage {
 		return msg
 	}
-	return string(r[:maxEventMessage]) + "... (truncated; see the log)"
+	return string(r[:MaxEventMessage]) + "... (truncated; see the log)"
 }
 
 // RegisterEventRecorder registers the recorders on the default tracer.

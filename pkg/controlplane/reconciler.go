@@ -85,6 +85,11 @@ const (
 	reasonAllocError   = "AllocationError"
 	reasonNoIPv6Prefix = "IPv6PrefixRefused"
 	reasonNoPodENI     = "NoPodInterface"
+	// reasonPlatformRead: the platform lists no interface on the node's
+	// instance, or lists the instance without its primary interface. A
+	// running instance always has its primary interface, so the read is taken
+	// as failed.
+	reasonPlatformRead = "PlatformReadFailed"
 )
 
 // nodePlatform is what reconciling one node needs from the platform. The
@@ -154,6 +159,9 @@ type nodeState struct {
 	verifiedAt  time.Time
 	// passAt is when the last pass started; see minPassInterval.
 	passAt time.Time
+	// silent: the node's Ready condition was Unknown when this pass started;
+	// see describeNode.
+	silent bool
 	// v6Refused: interfaces the platform refused an IPv6 prefix for, and
 	// when. A refusal like a subnet without IPv6 does not change on its own,
 	// so it is asked again only after v6RetryPeriod.
@@ -290,6 +298,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
 	ns.passAt = time.Now()
+	ns.silent = kubeletSilent(node)
 
 	zn, err := r.ensureZecNode(ctx, node)
 	if err != nil {
@@ -426,7 +435,7 @@ func (r *Reconciler) ensureZecNode(ctx context.Context, node *corev1.Node) (*v1a
 // verify returns the node's identity. It is verified again when the
 // providerID, the daemon's claim or the InternalIP changes, and at least every
 // reverifyPeriod; providerID is written when it was found by address. Binding
-// is exclusive: see bindLocked.
+// is exclusive: see bind.
 func (r *Reconciler) verify(ctx context.Context, ns *nodeState, node *corev1.Node, zn *v1alpha1.ZecNode) (*identity, *verifyError) {
 	c := zn.Spec.Identity
 	key := strings.Join([]string{node.Spec.ProviderID, c.InstanceID, c.PrimaryMAC, c.PrimaryIP, internalIP(node)}, "|")
@@ -730,11 +739,13 @@ func (v *nicView) subnet() string { return zecCom.ToString(v.nic.SubnetId) }
 // interface only after filling, so one about to be reused is not torn down.
 func (r *Reconciler) reconcileAddresses(ns *nodeState, zn *v1alpha1.ZecNode, st *v1alpha1.ZecNodeStatus) addrResult {
 	api := ns.api
-	if err := r.refreshLimits(ns); err != nil {
+	// The interfaces before the limits: the limits read fails on an instance
+	// the platform no longer lists, before describeNode could tell why.
+	views, unmanaged, err := r.describeNode(ns)
+	if err != nil {
 		return addrResult{err: err, reason: reasonFor(err)}
 	}
-	views, unmanaged, err := r.describe(api)
-	if err != nil {
+	if err := r.refreshLimits(ns); err != nil {
 		return addrResult{err: err, reason: reasonFor(err)}
 	}
 	limits := factory.InstanceLimits{InstanceLimitsAttr: ns.limits}
@@ -1081,7 +1092,7 @@ func (r *Reconciler) reconcileAddresses(ns *nodeState, zn *v1alpha1.ZecNode, st 
 	}
 
 	// 4. Re-read, then free own interfaces that ended up empty.
-	views, _, err = r.describe(api)
+	views, _, err = r.describeNode(ns)
 	if err != nil {
 		return addrResult{err: err, reason: reasonFor(err)}
 	}
@@ -1091,6 +1102,7 @@ func (r *Reconciler) reconcileAddresses(ns *nodeState, zn *v1alpha1.ZecNode, st 
 		if deferred || ambiguous || v.primary || !v.own || len(v.secondary) > 0 {
 			continue
 		}
+		log.Infof("Node %s: freeing empty interface %s", zn.Name, v.id())
 		if err := api.FreeENI(v.id()); err != nil {
 			errs = append(errs, fmt.Errorf("free empty interface %s: %w", v.id(), err))
 			continue
@@ -1328,9 +1340,10 @@ func v6RefusalLasts(err error) bool {
 }
 
 var (
-	// errInstanceGone: describe shows no primary interface, so the instance is
-	// gone or stopped; the identity is verified again before anything else.
-	errInstanceGone = errors.New("the instance reports no primary interface")
+	// errInstanceGone: describe shows no primary interface, or the platform no
+	// longer lists the instance, so it is gone or stopped; the identity is
+	// verified again before anything else.
+	errInstanceGone = errors.New("the instance is gone or stopped")
 	errNoSubnet     = errors.New("no configured subnet can take another interface")
 	errUntagged     = errors.New("a created interface did not carry this plugin's tags; check that the credential may tag on create")
 	errQuotaFull    = errors.New("the instance has no room for another interface")
@@ -1350,6 +1363,8 @@ func reasonFor(err error) string {
 		return reasonNoIPv6Prefix
 	case errors.Is(err, errNoPodENI):
 		return reasonNoPodENI
+	case errors.Is(err, factory.ErrNoAttachedNIC):
+		return reasonPlatformRead
 	}
 	if r := apiErr.OpenAPIErrEventReason(err); r != "" {
 		return r
@@ -1403,7 +1418,7 @@ func (r *Reconciler) describe(api nodePlatform) ([]*nicView, int, error) {
 			excluded: !slices.Contains(r.Cfg.Subnets, zecCom.ToString(nic.SubnetId))})
 	}
 	if !slices.ContainsFunc(views, func(v *nicView) bool { return v.primary }) {
-		return nil, 0, errInstanceGone
+		return nil, 0, fmt.Errorf("no primary interface listed: %w", errInstanceGone)
 	}
 	unmanaged := max(0, len(nics)-managedSecondary-1)
 	// Primary first, then by id: a stable order keeps the fill from spreading
@@ -1415,6 +1430,33 @@ func (r *Reconciler) describe(api nodePlatform) ([]*nicView, int, error) {
 		return views[i].id() < views[j].id()
 	})
 	return views, unmanaged, nil
+}
+
+// kubeletSilent: the node's Ready condition is Unknown, set by the node
+// lifecycle controller once the kubelet stops reporting.
+func kubeletSilent(node *corev1.Node) bool {
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.Status == corev1.ConditionUnknown
+		}
+	}
+	return false
+}
+
+// describeNode is describe for the node's own instance. A read that lists no
+// interface at all is a failed read: a running instance always has its
+// primary interface, and a node whose kubelet still reports runs on its
+// machine. Only for a silent node is the instance taken as gone, and only if
+// the platform no longer lists it.
+func (r *Reconciler) describeNode(ns *nodeState) ([]*nicView, int, error) {
+	views, unmanaged, err := r.describe(ns.api)
+	if errors.Is(err, factory.ErrNoAttachedNIC) && ns.id != nil && ns.silent {
+		if exists, verr := instanceExists(r.Lookup, ns.id.instanceID); verr == nil && !exists {
+			return nil, 0, fmt.Errorf("no interface listed, and the platform no longer lists instance %s: %w",
+				ns.id.instanceID, errInstanceGone)
+		}
+	}
+	return views, unmanaged, err
 }
 
 // secondaryIPv4s is every IPv4 on the interface but its own primary.

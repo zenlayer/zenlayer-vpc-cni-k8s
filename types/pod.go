@@ -27,7 +27,7 @@ type Pod struct {
 	Namespace          string    `json:"nameSpace"`
 	Name               string    `json:"name"`
 	SandboxContainerId string    `json:"sandboxContainerId"`
-	CreateTime         time.Time `json:"createTime,omitempty"`
+	CreateTime         time.Time `json:"createTime"`
 
 	NetNs string `json:"netNs,omitempty"`
 
@@ -80,7 +80,7 @@ type PodNetwork struct {
 	PodIP     rpc.IPSet  `json:"podIP"`
 	ExtraIPs  []IPSet    `json:"extraIPs,omitempty"`
 	Mac       string     `json:"mac,omitempty"`
-	Gateway   rpc.IPSet  `json:"gateway,omitempty"`
+	Gateway   rpc.IPSet  `json:"gateway"`
 	Cidr      *rpc.IPSet `json:"cidr,omitempty"`
 	Route     *Route     `json:"route,omitempty"`
 	ENIId     string     `json:"eniId,omitempty"`

@@ -1398,7 +1398,7 @@ func (f *eniIPFactory) initENI(eni *ENI) {
 		eni.pending = 0
 		eni.Unlock()
 
-		for i := 0; i < owed; i++ {
+		for range owed {
 			f.eniIpReceiver <- &ENIIPRes{
 				ENIIP: &zecTypes.ENIIP{
 					ENI: nil,

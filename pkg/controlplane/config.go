@@ -59,7 +59,7 @@ type Config struct {
 	// credential takes effect without a restart.
 	CredentialDir string `json:"credentialDir,omitempty"`
 
-	Identity IdentityConfig `json:"identity,omitempty"`
+	Identity IdentityConfig `json:"identity"`
 
 	// NodeSelector picks the Nodes this controlplane serves; empty serves all.
 	// Virtual-kubelet nodes are never served.
@@ -69,7 +69,7 @@ type Config struct {
 	NodeGroups []NodeGroupConfig `json:"nodeGroups,omitempty"`
 
 	Workers   int             `json:"workers,omitempty"`
-	RateLimit RateLimitConfig `json:"rateLimit,omitempty"`
+	RateLimit RateLimitConfig `json:"rateLimit"`
 }
 
 // IdentityConfig picks how Node.spec.providerID is obtained.

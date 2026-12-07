@@ -68,11 +68,11 @@ func (f *fakeNode) DescribeAttachedNICs() ([]*zecApi.NicInfo, error) {
 			typ = "primary"
 		}
 		info := &zecApi.NicInfo{
-			NicId: zecCom.String(n.id), MacAddress: zecCom.String(n.mac), SubnetId: zecCom.String(n.subnet),
-			PrimaryIpv4: zecCom.String(n.primaryIP), NicType: zecCom.String(typ), SecondaryIpv4s: append([]string(nil), n.secondary...),
+			NicId: new(n.id), MacAddress: new(n.mac), SubnetId: new(n.subnet),
+			PrimaryIpv4: new(n.primaryIP), NicType: new(typ), SecondaryIpv4s: append([]string(nil), n.secondary...),
 		}
 		if n.v6cidr != "" {
-			info.Ipv6Cidr = zecCom.String(n.v6cidr)
+			info.Ipv6Cidr = new(n.v6cidr)
 		}
 		out = append(out, info)
 	}
@@ -115,7 +115,7 @@ func (f *fakeNode) AssignIPv4(eniID string, n int) ([]net.IP, error) {
 	}
 	nic := f.nic(eniID)
 	var out []net.IP
-	for i := 0; i < n; i++ {
+	for range n {
 		ip := f.newIP()
 		nic.secondary = append(nic.secondary, ip)
 		out = append(out, net.ParseIP(ip))
@@ -148,7 +148,7 @@ func (f *fakeNode) CreateAndAttachENI(subnet, _ string, ipCnt int) (*zecApi.NicI
 		nic.secondary = append(nic.secondary, f.newIP())
 	}
 	f.nics = append(f.nics, nic)
-	return &zecApi.NicInfo{NicId: zecCom.String(nic.id)}, nil
+	return &zecApi.NicInfo{NicId: new(nic.id)}, nil
 }
 
 func (f *fakeNode) FreeENI(id string) error {
@@ -206,6 +206,14 @@ func run(t *testing.T, r *Reconciler, fn nodePlatform, zn *v1alpha1.ZecNode) (*v
 	t.Helper()
 	st := &v1alpha1.ZecNodeStatus{}
 	res := r.reconcileAddresses(&nodeState{api: fn}, zn, st)
+	return st, res
+}
+
+// runState runs a pass with a nodeState kept across passes.
+func runState(t *testing.T, r *Reconciler, ns *nodeState, zn *v1alpha1.ZecNode) (*v1alpha1.ZecNodeStatus, addrResult) {
+	t.Helper()
+	st := &v1alpha1.ZecNodeStatus{}
+	res := r.reconcileAddresses(ns, zn, st)
 	return st, res
 }
 
@@ -469,23 +477,25 @@ type fakeLookup struct {
 
 func (f *fakeLookup) DescribeInstances(ids []string) (*zecApi.DescribeInstancesResponse, error) {
 	r := &zecApi.DescribeInstancesResponse{Response: &zecApi.DescribeInstancesResponseParams{}}
-	if i, ok := f.instances[ids[0]]; ok {
-		r.Response.DataSet = []*zecApi.InstanceInfo{i}
-		r.Response.TotalCount = zecCom.Integer(1)
+	for _, id := range ids {
+		if i, ok := f.instances[id]; ok {
+			r.Response.DataSet = append(r.Response.DataSet, i)
+		}
 	}
+	r.Response.TotalCount = new(len(r.Response.DataSet))
 	return r, nil
 }
 
 func (f *fakeLookup) DescribeInstancesByIPv4(ip string, _ int) (*zecApi.DescribeInstancesResponse, error) {
 	set := f.byIP[ip]
 	return &zecApi.DescribeInstancesResponse{Response: &zecApi.DescribeInstancesResponseParams{
-		DataSet: set, TotalCount: zecCom.Integer(len(set))}}, nil
+		DataSet: set, TotalCount: new(len(set))}}, nil
 }
 
 func inst(id, vpc, ip, mac string) *zecApi.InstanceInfo {
-	return &zecApi.InstanceInfo{InstanceId: zecCom.String(id), ZoneId: zecCom.String("SH1A"),
-		Nics: []*zecApi.NicInfo{{NicType: zecCom.String("primary"), VpcId: zecCom.String(vpc),
-			PrimaryIpv4: zecCom.String(ip), MacAddress: zecCom.String(mac), RegionId: zecCom.String("asia-east-1")}}}
+	return &zecApi.InstanceInfo{InstanceId: new(id), ZoneId: new("SH1A"),
+		Nics: []*zecApi.NicInfo{{NicType: new("primary"), VpcId: new(vpc),
+			PrimaryIpv4: new(ip), MacAddress: new(mac), RegionId: new("asia-east-1")}}}
 }
 
 func node(providerID, ip string) *corev1.Node {
@@ -559,8 +569,8 @@ func TestVerifyRefusals(t *testing.T) {
 	}
 	for name, c := range cases {
 		_, verr := verifyIdentity(lookupFixture(), c.cfg, c.node, c.claim)
-		if verr == nil || verr.reason != c.reason {
-			t.Errorf("%s: got %v, want reason %s", name, verr, c.reason)
+		if verr == nil || verr.reason != c.reason || verr.inconclusive {
+			t.Errorf("%s: got %v, want a conclusive refusal with reason %s", name, verr, c.reason)
 		}
 	}
 }
@@ -874,6 +884,18 @@ func TestNameStaysWithItsInstance(t *testing.T) {
 	if verr := r.keepsName(verifiedZN("n1", "i-1"), &identity{instanceID: "i-1"}); verr != nil {
 		t.Fatalf("same instance refused: %v", verr)
 	}
+	// A lookup that fails says nothing about the instance: the name stays.
+	if verr := (&Reconciler{Lookup: failingLookup{}}).keepsName(verifiedZN("n1", "i-1"),
+		&identity{instanceID: "i-9"}); verr == nil || !verr.inconclusive {
+		t.Fatalf("name moved on a failed lookup: %v", verr)
+	}
+	// Listed, even without its interfaces, the instance exists.
+	partial := lookupFixture()
+	partial.instances["i-1"].Nics = nil
+	if verr := (&Reconciler{Lookup: partial}).keepsName(verifiedZN("n1", "i-1"),
+		&identity{instanceID: "i-9"}); verr == nil || verr.reason != v1alpha1.ReasonBoundToOtherInstance {
+		t.Fatalf("name moved off an instance listed without its interfaces: %v", verr)
+	}
 }
 
 // A ZecNode whose Node is gone reserves nothing for others, so a renamed
@@ -907,6 +929,20 @@ func TestGCZecNodes(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "deleted-node,renamed-new" {
 		t.Fatalf("left %v", names)
+	}
+}
+
+// A ZecNode whose instance the platform cannot be asked about, or lists
+// without its interfaces, stays: only an instance it does not list is gone.
+func TestGCZecNodesKeepsListedOrUnanswered(t *testing.T) {
+	partial := lookupFixture()
+	partial.instances["i-1"].Nics = nil
+	for name, l := range map[string]instanceLookup{"lookup fails": failingLookup{}, "listed without interfaces": partial} {
+		c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(verifiedZN("deleted-node", "i-1")).Build()
+		(&Reconciler{Client: c, Lookup: l}).gcZecNodes(context.Background())
+		if err := c.Get(context.Background(), client.ObjectKey{Name: "deleted-node"}, &v1alpha1.ZecNode{}); err != nil {
+			t.Errorf("%s: %v; want the ZecNode kept", name, err)
+		}
 	}
 }
 
@@ -956,7 +992,7 @@ func TestCreateFailureBacksOff(t *testing.T) {
 	fn := &attachFailNode{fakeNode: primaryOnly()}
 	fn.createErr = fmt.Errorf("alloc ENI: %w: %w", factory.ErrAttachENI, sdkErr("OPERATION_DENIED_INSTANCE_ATTACH_NIC_FAIL"))
 	r, ns, zn := testReconciler("ipv4"), &nodeState{api: fn}, zecNode(5)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		res := r.reconcileAddresses(ns, zn, &v1alpha1.ZecNodeStatus{})
 		if res.reason != tracing.EventAttachENIFailed {
 			t.Fatalf("pass %d: reason %q, want %s", i, res.reason, tracing.EventAttachENIFailed)

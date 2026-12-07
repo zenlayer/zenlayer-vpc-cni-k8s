@@ -33,7 +33,7 @@ func (c *filteringEC2) DescribeSubnets(ids []string) (*zecApi.DescribeSubnetsRes
 	}
 	return &zecApi.DescribeSubnetsResponse{
 		Response: &zecApi.DescribeSubnetsResponseParams{
-			TotalCount: zecCom.Integer(len(out)),
+			TotalCount: new(len(out)),
 			DataSet:    out,
 		},
 	}, nil
@@ -103,7 +103,7 @@ func TestDeadLegacySubnetDoesNotStopTheRefresh(t *testing.T) {
 // reversible the moment the platform reports the CIDR again.
 func TestUnusableSubnetIsKeptByTheRefresh(t *testing.T) {
 	lostCidr := dualSubnet()
-	lostCidr.CidrBlock = zecCom.String("")
+	lostCidr.CidrBlock = new("")
 
 	fake := &filteringEC2{subnets: []*zecApi.SubnetInfo{lostCidr}}
 	m, _ := newManagerUnderTest(t, types.IPStackIPv4)

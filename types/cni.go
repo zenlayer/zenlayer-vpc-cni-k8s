@@ -56,7 +56,7 @@ type RuntimeBandwidthEntry struct {
 type RuntimeConfig struct {
 	DNS       RuntimeDNS            `json:"dns"`
 	PortMaps  []RuntimePortMapEntry `json:"portMappings,omitempty"`
-	Bandwidth RuntimeBandwidthEntry `json:"bandwidth,omitempty"`
+	Bandwidth RuntimeBandwidthEntry `json:"bandwidth"`
 }
 
 // CNIConf is this plugin's entry in the conflist, unmarshalled from the

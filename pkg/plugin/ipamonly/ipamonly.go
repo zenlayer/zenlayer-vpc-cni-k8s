@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 
 	"github.com/containernetworking/cni/pkg/skel"
 	cniTypes "github.com/containernetworking/cni/pkg/types"
@@ -277,12 +278,12 @@ func aggregate(errList []error) error {
 	if len(errList) == 0 {
 		return nil
 	}
-	msg := ""
+	var msg strings.Builder
 	for i, err := range errList {
 		if i > 0 {
-			msg += "; "
+			msg.WriteString("; ")
 		}
-		msg += err.Error()
+		msg.WriteString(err.Error())
 	}
-	return cniTypes.NewError(cniTypes.ErrTryAgainLater, "ipam-only del failed", msg)
+	return cniTypes.NewError(cniTypes.ErrTryAgainLater, "ipam-only del failed", msg.String())
 }

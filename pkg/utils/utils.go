@@ -25,7 +25,7 @@ import (
 var fileLockTimeOut = 11 * time.Second
 
 // JSONStr marshals v to JSON, returning "" if that fails.
-func JSONStr(v interface{}) string {
+func JSONStr(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return ""

@@ -91,7 +91,7 @@ func (ppm *podPersistenceManager) Close() {
 func newPodPersistenceManager(dbPath, dbName string) (*podPersistenceManager, error) {
 	storage, err := database.NewBoltHandler(dbName, dbPath,
 		json.Marshal,
-		func(bytes []byte) (interface{}, error) {
+		func(bytes []byte) (any, error) {
 			pod := &zecTypes.Pod{}
 			return pod, json.Unmarshal(bytes, &pod)
 		},

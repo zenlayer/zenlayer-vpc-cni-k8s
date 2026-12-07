@@ -75,7 +75,7 @@ kubectl -n kube-system get ds cilium -o jsonpath='{.spec.template.spec.container
 #    networkPolicy.enabled 按需（§4.1）。用 --reset-then-reuse-values（Helm ≥ 3.14）：
 #    --reuse-values 会连旧 chart 版本的默认值一起沿用
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values \
   --set cni.mode=delegated --set cilium.enabled=true --set networkPolicy.enabled=true
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni
@@ -406,7 +406,7 @@ kubectl -n kube-system delete pod -l k8s-app=cilium --field-selector spec.nodeNa
 ```bash
 # ① 先把本项目切回 chained
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values --set cni.mode=chained
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni
 

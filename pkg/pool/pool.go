@@ -701,7 +701,7 @@ out:
 	// what is held, so growTicketsLocked takes them back.
 	p.ticketsFor = max(maxCap, p.capWithLocked())
 	cnt := maxCap - p.capWithLocked()
-	for i := 0; i < cnt; i++ {
+	for range cnt {
 		p.productTicket()
 	}
 }
@@ -760,7 +760,7 @@ func (p *poolImpl) tryIncreasePool() (backoff bool) {
 		return false
 	}
 	toCreate := 0
-	for i := 0; i < toIncrease; i++ {
+	for range toIncrease {
 		select {
 		case <-p.ticket:
 			toCreate++
@@ -782,7 +782,7 @@ func (p *poolImpl) tryIncreasePool() (backoff bool) {
 			p.Warnf("Resource created: %d, expected: %d", len(res), toCreate)
 		}
 		releaseTickets := max(0, toCreate-len(res))
-		for i := 0; i < releaseTickets; i++ {
+		for range releaseTickets {
 			p.productTicket()
 		}
 		if releaseTickets != 0 { // part failed, try again
@@ -1040,7 +1040,7 @@ func (p *poolImpl) checkInvalid() {
 	p.unlock()
 
 	for id, res := range snapshot {
-		lg := p.WithFields(map[string]interface{}{
+		lg := p.WithFields(map[string]any{
 			"id":     res.GetID(),
 			"reason": "invalid",
 		})
@@ -1163,7 +1163,7 @@ func (p *poolImpl) worker() {
 		// this does not keep the worker alive -- it makes sure a panic in here
 		// is attributable before the DaemonSet restarts the pod.
 		func() {
-			defer runtime.HandleCrash(func(r interface{}) {
+			defer runtime.HandleCrash(func(r any) {
 				p.Errorf("Pool worker panicked: %v", r)
 			})
 			paused := func(f func()) {

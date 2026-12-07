@@ -59,7 +59,7 @@ func buildResult(cniVersion string, nc *rpc.NetConf, eniName string) (*current.R
 		result.IPs = append(result.IPs, &current.IPConfig{
 			Address:   *addr,
 			Gateway:   gw,
-			Interface: current.Int(0),
+			Interface: new(0),
 		})
 	}
 	appendIP(podIPNet.IPv4, gateway.IPv4)
@@ -81,7 +81,7 @@ func mergeResults(cniVersion string, parts []*current.Result) *current.Result {
 		for _, ip := range part.IPs {
 			shifted := *ip
 			if ip.Interface != nil {
-				shifted.Interface = current.Int(base + *ip.Interface)
+				shifted.Interface = new(base + *ip.Interface)
 			}
 			merged.IPs = append(merged.IPs, &shifted)
 		}

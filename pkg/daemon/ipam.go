@@ -166,7 +166,7 @@ func stackTrigger() {
 
 // cniInterceptor bounds every request by daemonRPCTimeout and puts the pod the
 // request names into the log context the handler sees.
-func cniInterceptor(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
+func cniInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, daemonRPCTimeout)
 	defer cancel()
 

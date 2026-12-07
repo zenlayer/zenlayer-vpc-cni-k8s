@@ -116,14 +116,27 @@ func verifyIdentity(api instanceLookup, cfg *Config, node *corev1.Node, claim v1
 	if err != nil {
 		return nil, platformFailure(fmt.Sprintf("describe instance %s", id.instanceID), err)
 	}
-	if resp == nil || resp.Response == nil || len(resp.Response.DataSet) != 1 ||
-		zecCom.ToString(resp.Response.DataSet[0].InstanceId) != id.instanceID {
+	if resp == nil || resp.Response == nil || len(resp.Response.DataSet) == 0 {
+		e := failVerify(v1alpha1.ReasonInstanceNotFound, true, "instance %s does not exist", id.instanceID)
+		// An empty answer alone does not prove the instance is gone: a node
+		// whose kubelet reports and whose daemon claims this very instance
+		// runs on it. A silent node, or a reused name whose providerID names
+		// another machine, is taken as gone.
+		e.inconclusive = !kubeletSilent(node) && claim.InstanceID == id.instanceID
+		return nil, e
+	}
+	if len(resp.Response.DataSet) != 1 || zecCom.ToString(resp.Response.DataSet[0].InstanceId) != id.instanceID {
 		return nil, failVerify(v1alpha1.ReasonInstanceNotFound, true, "instance %s does not exist", id.instanceID)
 	}
 	inst := resp.Response.DataSet[0]
 	primary := primaryNIC(inst)
 	if primary == nil {
-		return nil, failVerify(v1alpha1.ReasonInstanceNotFound, true, "instance %s reports no primary interface", id.instanceID)
+		// A listed instance always has its primary interface: the read
+		// failed, the machine is still there.
+		e := failVerify(reasonPlatformRead, true,
+			"instance %s came back without its primary interface; taken as a failed read", id.instanceID)
+		e.inconclusive = true
+		return nil, e
 	}
 	id.zoneID = zecCom.ToString(inst.ZoneId)
 	id.regionID = zecCom.ToString(primary.RegionId)

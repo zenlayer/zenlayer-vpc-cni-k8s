@@ -72,7 +72,7 @@ kubectl create secret -n kube-system generic zenlayer-cni-access-key \
 
 # 2. Install. Every --set below is required; rendering fails without them.
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -464,7 +464,7 @@ nodes mount no credentials at all. If the Secret has a different name, pass
 
 ```sh
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -501,7 +501,7 @@ helm install zenlayer-vpc-cni \
   flip one of them on an existing cluster. Pass them again on every
   `helm upgrade`, or use `--reset-then-reuse-values` (Helm 3.14 or later), which
   carries them forward while taking the defaults of new keys and `image.tag`
-  from the new chart. `--reuse-values` also keeps the old chart's defaults, so
+  from the new chart (`image.tag` only if it was not set explicitly). `--reuse-values` also keeps the old chart's defaults, so
   new keys are missing and the image is never upgraded. A values file kept in
   version control also works. (With `platformUser`, `zec.manageUntaggedENI` is
   configured on the platform side and is not passed.) A release installed with
@@ -511,8 +511,30 @@ helm install zenlayer-vpc-cni \
 - The `ZecNode` CRD is in the chart's `crds/` directory, which Helm installs
   on the **first install only** and never upgrades. Before upgrading the chart,
   apply the new CRD manually:
-  `helm pull oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 --untar`,
-  then `kubectl apply --server-side -f zenlayer-vpc-cni/crds/zecnodes.yaml`.
+  `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 | kubectl apply --server-side -f -`.
+- To upgrade a 2.x release:
+
+  ```sh
+  helm get values zenlayer-vpc-cni -n kube-system    # the values set explicitly
+  helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+    | kubectl apply --server-side -f -
+  helm upgrade zenlayer-vpc-cni oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni \
+    --version 2.0.2 --namespace kube-system --reset-then-reuse-values
+  ```
+
+  `--reset-then-reuse-values` keeps every value the release sets explicitly --
+  what the first command lists -- whether it came from `--set` or a values
+  file, at install or at an earlier upgrade (an `image.tag` passed when
+  upgrading from 1.x, for instance). If that list has `image.tag`, add
+  `--set image.tag=v2.0.2`; if it has `controlplane.deployment.image`, set that
+  to the 2.0.2 controlplane image too. Otherwise the chart is upgraded while
+  the images stay on the old version. After the upgrade, check that the images
+  are `v2.0.2` (the controlplane is listed only where it runs in the cluster):
+
+  ```sh
+  kubectl -n kube-system get ds,deploy -l 'app in (zenlayer-vpc-cni,zenlayer-vpc-cni-controlplane)' \
+    -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image'
+  ```
 - The controlplane runs from its own image, `<image.repository>-controlplane`,
   with the same tag; the node image does not contain it. A registry mirror or an
   offline install requires both images.
@@ -538,7 +560,7 @@ chart assumes a cluster older than 1.30 and refuses to render.
 
 ```sh
 helm template zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   --kube-version 1.30.0 \
   --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
   --set zec.ipamType=crd \
@@ -751,7 +773,7 @@ neither what the controlplane reads nor the "DaemonSet itself" row; see below.
 | Value | Default | Description |
 | --- | --- | --- |
 | `image.repository` | `docker.io/zenlayer1/zeccni` | Image for the init container and `zec-ipam`. The controlplane's image is this name with `-controlplane` appended, with the same tag. |
-| `image.tag` | `v2.0.1` | Image tag of both images. |
+| `image.tag` | `v2.0.2` | Image tag of both images. |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy. |
 | `zec.vpcID` | `""` | **Required** with `controlplane.deployment.enabled` (and in direct mode); unused with `controlplane.platformUser`. Zenlayer VPC ID. All subnets must belong to this VPC. |
 | `zec.subnetIDs` | `[]` | **Required** under the same conditions as `zec.vpcID`. The only subnets that Pod IPs come from; interfaces that the plugin creates are placed in them. A node's primary interface serves Pods only when its subnet is listed. Otherwise, the node holds fewer Pods by that interface's share, and a node where no other interface can serve Pods holds none (in crd mode, `NoPodInterface`). On upgrade, existing nodes whose primary subnet is not listed lose that share as the Pods holding addresses there terminate, and those addresses are released with them; see [Capacity planning](#capacity-planning) for idle addresses. At most 5, all in the same VPC. |
@@ -975,7 +997,8 @@ host.
 
 | Target | What it does |
 | --- | --- |
-| `make help` | Print the resolved build variables and the available targets. |
+| `make help` | List the targets, each with a one-line summary. Also what plain `make` runs. |
+| `make env` | Print the resolved build variables: version, image names, linker flags, build args. |
 | `make bin` | `go mod tidy`, then build `zec-cni`, `zec-ipam` and `zec-controlplane` into `output/` (`CGO_ENABLED=0 GOOS=linux`). |
 | `make zec-cni` / `make zec-ipam` / `make zec-controlplane` | Build a single binary. |
 | `make pkg` | `bin` plus the bootstrap scripts copied into `output/`. |
@@ -985,7 +1008,8 @@ host.
 | `make chart-template` | Render the chart with the required values filled in. |
 | `make chart` | Lint, then `helm package` into `output/charts/`. |
 | `make all` | `pkg` + `image` + `image-controlplane` + `chart`. |
-| `make tidy` | `go mod tidy`. |
+| `make tidy` | `go mod tidy`, the same check CI runs. It upgrades no dependency. |
+| `make vet` | `go fix`, `gofmt` (generated `rpc/` excluded) and `go vet`, all for `linux/amd64`. `go fix` and `gofmt` rewrite files in place, so review the diff. |
 | `make clean` | `go clean`, remove `output/`, remove both built images. |
 
 Relevant variables: `OUTPUT` (default `output`), `IMAGE_NAME`
@@ -1062,8 +1086,8 @@ kubectl describe zn <node>     # every condition, interface and address
 | Column / condition | Meaning |
 | --- | --- |
 | `READY` / `REASON` | The node itself only: `True` once its instance is verified and its interface list is known. An allocation failure does **not** change it. |
-| `ALLOCATION` | The reason of `IPAllocationFailed`. `Satisfied` means that the demand is met; any other value is the failure. Possible values are the controlplane's own `ENIQuotaReached`, `NoAvailableSubnet`, `IPv6PrefixRefused` and `NoPodInterface` (crd mode only: the primary interface is excluded because its subnet is not a Pod subnet, and no other interface can serve Pods, because the ENI quota is full or is taken by unmanaged ENIs or by interfaces that the platform refused an IPv6 prefix; list the node's subnet in `zec.subnetIDs`), or a reason named like the Node events below (`InsufficientIpInSubnet`, `VpcResourceQuotaExceeded`, `CredentialServiceAbnormal`, `OpenApiUnreachable` and so on). Any other platform refusal appears as `AllocationError`, with the platform's code in the message. |
-| `InstanceVerified` condition | The node's binding to its instance. While it is `False`, the daemon does not start serving; the reason states the cause: `IdentityClaimMissing`, `ProviderIDMissing`, `ProviderIDUnparseable`, `IdentityMismatch`, `InstanceNotFound`, `InstanceAmbiguous`, `BoundToOtherInstance` (see [Security](#operating-zecipamtypecrd-safely)). When the platform cannot be queried, the reason is that of the platform event (`CredentialServiceAbnormal`, `OpenApiUnreachable`, `OpenApiFlowLimit`, ...) or `AllocationError` with the platform's code in the message; a condition that is already `True` remains `True` until the platform answers. |
+| `ALLOCATION` | The reason of `IPAllocationFailed`. `Satisfied` means that the demand is met; any other value is the failure. Possible values are the controlplane's own `ENIQuotaReached`, `NoAvailableSubnet`, `IPv6PrefixRefused`, `NoPodInterface` (crd mode only: the primary interface is excluded because its subnet is not a Pod subnet, and no other interface can serve Pods, because the ENI quota is full or is taken by unmanaged ENIs or by interfaces that the platform refused an IPv6 prefix; list the node's subnet in `zec.subnetIDs`) and `PlatformReadFailed` (see the Node events below), or a reason named like the Node events below (`InsufficientIpInSubnet`, `VpcResourceQuotaExceeded`, `CredentialServiceAbnormal`, `OpenApiUnreachable` and so on). Any other platform refusal appears as `AllocationError`, with the platform's code in the message. |
+| `InstanceVerified` condition | The node's binding to its instance. While it is `False`, the daemon does not start serving; the reason states the cause: `IdentityClaimMissing`, `ProviderIDMissing`, `ProviderIDUnparseable`, `IdentityMismatch`, `InstanceNotFound`, `InstanceAmbiguous`, `BoundToOtherInstance` (see [Security](#operating-zecipamtypecrd-safely)). When the platform cannot be queried, the reason is that of the platform event (`CredentialServiceAbnormal`, `OpenApiUnreachable`, `OpenApiFlowLimit`, ...) or `AllocationError` with the platform's code in the message; a condition that is already `True` remains `True` until the platform answers. The same holds for `PlatformReadFailed`: the platform listed the node's instance without its primary interface, which a listed instance always has, so the read is taken as failed. An instance the platform does not list is `InstanceNotFound`; for a verified node whose daemon still claims that instance it ends the binding only once the Node's `Ready` condition is `Unknown`, and until then the condition stays `True`. |
 | A node has no `ZecNode` | The controlplane is not running, or has not reached that node yet. |
 
 **The controlplane.** A missing or misnamed Secret (`zec.secretName`) keeps the
@@ -1087,7 +1111,7 @@ kubectl -n kube-system logs deploy/zenlayer-vpc-cni-controlplane
 | `waiting for OpenAPI credentials` | The Secret is mounted but its keys cannot be read: they are not `AccessKeyID` / `AccessKeyPassword`, or one is empty. For a temporary credential (a `SecurityToken` key is present): `AccessKeySecret`, `SecurityToken` or `Expiration` is missing or empty, or `Expiration` is not an RFC 3339 time. |
 | `waiting for the cluster id` | The `kube-system` namespace, whose UID tags the interfaces that this cluster creates, cannot be read: RBAC is missing or the API server is unreachable. |
 | `waiting for the pod subnets` | The subnet lookup failed: the OpenAPI rejected the credential or cannot be reached, a subnet does not exist or is not in `zec.vpcID`, or `zec.ipStack=dual` is set and a subnet has no IPv6 CIDR. The log states the exact cause. |
-| `waiting for the ZecNode CRD` | The CRD is not installed. Install it with `kubectl apply --server-side -f zenlayer-vpc-cni/crds/zecnodes.yaml` from the chart (`helm pull oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 --untar`). |
+| `waiting for the ZecNode CRD` | The CRD is not installed. Install it from the chart: `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \| kubectl apply --server-side -f -`. |
 | `credential invalid` / `openapi unreachable` / `clock skew: request signatures rejected` | A cluster-wide failure while running: the credential was rejected, the OpenAPI cannot be reached, or the clock on the controlplane's node is too far off. Also shown in every `ZecNode`'s `ALLOCATION` column and in Node events. |
 
 Invalid IPv6 billing values (such as `ByTrafficPackage` without
@@ -1111,10 +1135,11 @@ Startup failures specific to direct mode are in
 **Node events.** Failures that prevent Pods from getting addresses are
 recorded as Warning events on the Node, so they can be read without the Pod
 log. The controlplane writes the OpenAPI-related events (every reason below
-except `DaemonStartFailed` and `InterfaceExcluded`, and the `InstanceVerified`
-failure reasons above), once per reason. The daemon writes the other two:
-`DaemonStartFailed` (Warning), visible while the daemon is in
-`CrashLoopBackOff`, and `InterfaceExcluded`, which is **Normal**.
+except `DaemonStartFailed`, `InterfaceVanished` and `InterfaceExcluded`, and
+the `InstanceVerified` failure reasons above), once per reason. The daemon
+writes the other three: `DaemonStartFailed` (Warning), visible while the
+daemon is in `CrashLoopBackOff`, `InterfaceVanished` (Warning), and
+`InterfaceExcluded`, which is **Normal**.
 `kubectl describe node <node>` also lists them. To filter them:
 
 ```sh
@@ -1130,6 +1155,8 @@ kubectl get events -n default --field-selector involvedObject.kind=Node,involved
 | `AttachENIFailed` | A newly created ENI could not be attached to the instance. The message contains the attach error and whether the ENI was freed. |
 | `DaemonStartFailed` | A daemon startup failure, such as an invalid configuration or a timeout while waiting for the Cilium agent; the message is the error with which the daemon exited. A failure before the daemon reaches the API server produces no event. |
 | `VpcResourceQuotaExceeded` / `InsufficientIpInSubnet` / `OpenApiFlowLimit` | Account quota reached / Pod subnet out of addresses / OpenAPI throttling. |
+| `PlatformReadFailed` | Crd mode: the platform lists no interface on the node's instance, or lists the instance without its primary interface. A running instance always has its primary interface, so the read is taken as failed and nothing is acted on. In the interface read, the node keeps the interfaces last read and stays verified, and the controlplane keeps asking; with no interface listed, the instance is taken as deleted (`InstanceNotFound`, then unbound) only if the Node's `Ready` condition is `Unknown` -- its kubelet stopped reporting; `kubectl describe node` shows `Unknown`, `kubectl get nodes` shows `NotReady` -- and the platform no longer lists the instance either. In the identity check, a verified node stays verified and only the controlplane log shows it; a node not yet verified stays `InstanceVerified=False` with this reason until the platform answers in full. |
+| `InterfaceVanished` | Crd mode: an interface whose addresses Pods were using is no longer reported for the node. The message names the interface and the Pods, as many as fit with a count of the rest (the daemon log on that node names all: `kubectl -n kube-system logs -c zec-ipam $(kubectl -n kube-system get pod -l app=zenlayer-vpc-cni --field-selector spec.nodeName=<node> -o name)`), or the addresses held on it when which Pods used them could not be read. First check whether the interface is still attached to the instance. If it was detached or deleted, those Pods have no working network and must be recreated; their addresses stay unusable on this node until they are. If it is still attached but no longer managed (tagged `zenlayer:cni:no-manage=true`; or, for an interface the plugin did not create, its subnet removed from `zec.subnetIDs` or `zec.manageUntaggedENI` set to `false`), the Pods keep working. Recorded when the interface drops out, and again about a minute after each daemon start while it stays missing and those Pods remain; each expires with the cluster's event TTL (one hour by default), and the daemon log keeps them. |
 | `InterfaceExcluded` | Direct mode: an interface's subnet (the primary's, or one since removed) is not in `zec.subnetIDs`, so the interface serves no new Pod; see [Capacity planning](#capacity-planning). Recorded regardless of capacity; the node usually keeps its normal capacity from secondary interfaces. This is a **Normal** event, so the `type=Warning` filter above hides it. In crd mode, the same situation appears as the interface's `Excluded` state in `kubectl describe zn`, and a node left with no Pod capacity appears as `NoPodInterface`. |
 
 **Pods stuck in `ContainerCreating`.** Check that `/opt/cni/bin/zec-cni` exists

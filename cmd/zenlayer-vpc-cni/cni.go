@@ -102,7 +102,7 @@ func cmdAdd(args *skel.CmdArgs) error {
 		result.IPs = append(result.IPs, &current.IPConfig{
 			Address:   *containerIPNet.IPv4,
 			Gateway:   gatewayIPSet.IPv4,
-			Interface: current.Int(0),
+			Interface: new(0),
 		})
 		result.Routes = append(result.Routes, &cniTypes.Route{
 			Dst: net.IPNet{
@@ -116,7 +116,7 @@ func cmdAdd(args *skel.CmdArgs) error {
 		result.IPs = append(result.IPs, &current.IPConfig{
 			Address:   *containerIPNet.IPv6,
 			Gateway:   gatewayIPSet.IPv6,
-			Interface: current.Int(0),
+			Interface: new(0),
 		})
 		result.Routes = append(result.Routes, &cniTypes.Route{
 			Dst: net.IPNet{

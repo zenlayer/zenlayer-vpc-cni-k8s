@@ -20,20 +20,20 @@ import (
 
 // memDB is database.Database over a map, so the reclaim logic can be exercised
 // without a bolt file.
-type memDB struct{ m map[string]interface{} }
+type memDB struct{ m map[string]any }
 
-func newMemDB() *memDB { return &memDB{m: map[string]interface{}{}} }
+func newMemDB() *memDB { return &memDB{m: map[string]any{}} }
 
-func (d *memDB) Put(key string, value interface{}) error { d.m[key] = value; return nil }
-func (d *memDB) Get(key string) (interface{}, error) {
+func (d *memDB) Put(key string, value any) error { d.m[key] = value; return nil }
+func (d *memDB) Get(key string) (any, error) {
 	v, ok := d.m[key]
 	if !ok {
 		return nil, database.ErrNotFound
 	}
 	return v, nil
 }
-func (d *memDB) List() []interface{} {
-	out := make([]interface{}, 0, len(d.m))
+func (d *memDB) List() []any {
+	out := make([]any, 0, len(d.m))
 	for _, v := range d.m {
 		out = append(out, v)
 	}

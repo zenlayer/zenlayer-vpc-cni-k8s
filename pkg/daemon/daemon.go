@@ -142,7 +142,7 @@ func (d *ipamDaemon) gc() {
 	// Logs and re-panics (HandleCrash's ReallyCrash defaults to true). GC walks
 	// pool internals and calls the OpenAPI, so when it does panic the log should
 	// name it before the pod restarts.
-	defer runtime.HandleCrash(func(r interface{}) {
+	defer runtime.HandleCrash(func(r any) {
 		log.Errorf("Daemon GC panicked: %v", r)
 	})
 
@@ -360,9 +360,9 @@ func NewIpamDaemon(ctx context.Context) (_ *ipamDaemon, retErr error) {
 	}
 
 	svcCIDR := &zecTypes.IPNetSet{}
-	cidrs := strings.Split(cfg.ServiceCIDR, ",")
+	cidrs := strings.SplitSeq(cfg.ServiceCIDR, ",")
 
-	for _, cidr := range cidrs {
+	for cidr := range cidrs {
 		svcCIDR.SetIPNet(cidr)
 	}
 	err = k8s.SetSvcCIDR(svcCIDR)
@@ -615,7 +615,7 @@ func (d *ipamDaemon) startDebugServer() (*http.Server, error) {
 	}
 
 	go func() {
-		defer runtime.HandleCrash(func(r interface{}) {
+		defer runtime.HandleCrash(func(r any) {
 			log.Error(r)
 		})
 		log.Infof("Start debug server on %s", addr)
@@ -1412,7 +1412,8 @@ func newCRDIpamDaemon(ctx context.Context, cfg *config.Config, k8s k8s.K8sServic
 		return nil, fmt.Errorf("no support network mode %s", d.networkMode)
 	}
 	var limit *crdLimit
-	d.eniIPManager, limit, err = newCRDResourceManager(ctx, cfg, k8s, nodeName, allocatedResMap[zecTypes.NetResourceTypeEniIp])
+	d.eniIPManager, limit, err = newCRDResourceManager(ctx, cfg, k8s, nodeName, allocatedResMap[zecTypes.NetResourceTypeEniIp],
+		podPersist.List)
 	if err != nil {
 		return nil, fmt.Errorf("create eniIP resource manager failed, %w", err)
 	}

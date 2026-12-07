@@ -81,7 +81,7 @@ kubectl -n kube-system get ds cilium -o jsonpath='{.spec.template.spec.container
 #    writing the new conflist. networkPolicy.enabled is as needed (§4.1). --reset-then-reuse-values
 #    (Helm >= 3.14): --reuse-values would also keep the old chart version's defaults
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values \
   --set cni.mode=delegated --set cilium.enabled=true --set networkPolicy.enabled=true
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni
@@ -437,7 +437,7 @@ interface nor kubelet; both belong to node provisioning.
 ```bash
 # ① Switch this project back to chained first
 helm upgrade zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.1 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
   -n kube-system --reset-then-reuse-values --set cni.mode=chained
 kubectl -n kube-system rollout restart daemonset/zenlayer-vpc-cni
 

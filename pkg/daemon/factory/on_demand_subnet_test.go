@@ -6,7 +6,6 @@ package factory
 import (
 	"testing"
 
-	zecCom "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/common"
 	zecApi "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/zec20250901"
 
 	"github.com/zenlayer/zenlayer-vpc-cni-k8s/pkg/daemon/types"
@@ -16,9 +15,9 @@ import (
 // belongs to another VPC and region than the one this daemon serves.
 func foreignSubnet(id string) *zecApi.SubnetInfo {
 	sb := dualSubnet()
-	sb.SubnetId = zecCom.String(id)
-	sb.VpcId = zecCom.String("vpc-somebody-else")
-	sb.RegionId = zecCom.String("reg-somebody-else")
+	sb.SubnetId = new(id)
+	sb.VpcId = new("vpc-somebody-else")
+	sb.RegionId = new("reg-somebody-else")
 	return sb
 }
 

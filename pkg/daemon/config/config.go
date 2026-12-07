@@ -455,7 +455,7 @@ func (c *Config) PopulateAndValidate() error {
 		if c.IPv6Bandwidth <= 0 {
 			return fmt.Errorf("ipStack %q needs a positive ipv6Bandwidth (Mbps): the platform requires a cap for public IPv6", c.IPStack)
 		}
-		log.WithFields(map[string]interface{}{
+		log.WithFields(map[string]any{
 			"internetChargeType": c.IPv6InternetChargeType,
 			"bandwidthMbps":      c.IPv6Bandwidth,
 			"packageSizeTB":      c.IPv6PackageSize,
@@ -578,6 +578,6 @@ func (c *Config) populateAndValidateCRD() error {
 	if c.HealthAndDebugPort == 0 {
 		c.HealthAndDebugPort = DefaultDebugPort
 	}
-	log.WithFields(map[string]interface{}{"ipamType": c.IPAMType, "ipStack": c.IPStack}).Info("config loaded")
+	log.WithFields(map[string]any{"ipamType": c.IPAMType, "ipStack": c.IPStack}).Info("config loaded")
 	return nil
 }

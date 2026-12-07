@@ -5,6 +5,87 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-07
+
+### Fixed
+
+- `zec.ipamType=crd`: when an interface carrying pod addresses is no longer
+  reported for the node -- detached or deleted, or no longer managed by the
+  plugin -- the daemon now records a Warning `InterfaceVanished` event on the
+  node naming the interface and the pods using its addresses (as many as fit
+  in the event; the daemon log names all), or the addresses held on it when
+  which pods used them cannot be read. It does so too for an interface
+  already missing when the daemon starts, once it stays missing for a minute;
+  that event names the pods recorded on it that are still there (all recorded
+  ones when that cannot be read), so it comes back after each daemon restart
+  while they remain. If the interface was detached or deleted, those pods
+  have no working network and must be recreated by the operator; before, the
+  only trace was a log line on the node.
+- `zec.ipamType=crd`: the addresses of a removed interface no longer stay
+  unusable until the daemon restarts. They are still withheld while a pod on
+  the node may be using the same number, and become usable again -- on
+  whichever interface the platform lists them -- once no stored record names
+  them and no pod holds them. Before, every such number the platform handed out
+  again on a new interface counted against the node's capacity without being
+  usable, so a node could be left serving a fraction of its pods. On a
+  dual-stack node the address's IPv6 is withheld with it, on every interface:
+  the platform can give a removed interface's IPv6 prefix to the next one it
+  attaches, and before, only an interface with the same ID avoided the IPv6s
+  of pods still running.
+- A platform answer that lists no network interface at all on an instance is
+  now a failed read: nothing acts on it, and the next read is relied on
+  instead. A running instance always has its primary interface. Before,
+  `zec.ipamType=direct` took it as the truth -- its reconcile could mark every
+  address on the node invalid, its capacity refresh counted the node's
+  interfaces from it, and a daemon started during such an answer came up with
+  no interface; such a daemon now exits (`DaemonStartFailed`) and is
+  restarted until the platform lists its interfaces. With `zec.ipamType=crd`,
+  the node keeps the interfaces last read and reports `IPAllocationFailed`
+  with reason `PlatformReadFailed`, also as a Warning event on the Node.
+  Before, it reported `InstanceNotFound` and was verified again, which unbound
+  it whenever the platform did not list the instance either. Now that happens
+  only to a node whose Ready condition is `Unknown`: a node whose kubelet
+  still reports runs on its machine.
+- `zec.ipamType=crd`: a node's identity check no longer unbinds the node when
+  the platform lists its instance without the primary interface. A listed
+  instance always has it, so the answer is taken as a failed read (reason
+  `PlatformReadFailed`): a verified node stays verified and keeps its
+  instance, and its daemon can restart. Before, such an answer unbound the
+  node (`InstanceVerified=False`, reason `InstanceNotFound`), a controlplane
+  restart during it unbound every node at once, and the first node to verify
+  afterwards could take another's instance. The same now holds when the
+  platform does not list the instance at all: a verified node whose kubelet
+  still reports, and whose daemon still claims that instance, stays verified.
+  Otherwise -- the node's Ready condition is `Unknown`, or a new machine took
+  over its name -- it is unbound (`InstanceNotFound`); before, any such answer
+  unbound the node.
+- `zec.ipamType=direct`: the hourly cleanup of interfaces the plugin created
+  but never attached could delete detached interfaces it did not create. When
+  a later page of the listing came back empty, the pages before were used
+  without the filter that keeps only the plugin's own. The listing now stops
+  there with the filter applied.
+
+### Changed
+
+- A failed interface detach now names the interface and its instance in the
+  log. With `zec.ipamType=direct`, its `ReleaseResourceFailed` event on the
+  node names the interface too: `detach eni <id> failed, ...` instead of
+  `detach eni failed, ...`. `zec.ipamType=crd`'s controlplane logs each empty
+  interface it frees.
+- Zenlayer Cloud SDK for Go upgraded to v0.2.60.
+
+### Upgrade notes
+
+- No CRD or chart value changes: only the image tag moves. An `image.tag` or
+  `controlplane.deployment.image` the release sets explicitly is kept by
+  `--reset-then-reuse-values` and holds its image on the old version; see
+  "To upgrade a 2.x release" in the README.
+- `zec.ipamType=crd`: about a minute after the upgraded daemon starts, it
+  reports `InterfaceVanished` for any interface that left the node before the
+  upgrade while pods on the node still have addresses recorded on it. 2.0.1
+  only logged such a loss: it is older than the upgrade, shown now for the
+  first time.
+
 ## [2.0.1] - 2026-11-20
 
 ### Added
@@ -451,5 +532,6 @@ chaining upstream Cilium.
   does not declare the `bandwidth` capability, so kubelet does not pass the
   bandwidth annotations to it.
 
+[2.0.2]: https://github.com/zenlayer/zenlayer-vpc-cni-k8s/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/zenlayer/zenlayer-vpc-cni-k8s/compare/v1.0.0...v2.0.1
 [1.0.0]: https://github.com/zenlayer/zenlayer-vpc-cni-k8s/releases/tag/v1.0.0

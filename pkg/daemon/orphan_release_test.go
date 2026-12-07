@@ -145,7 +145,7 @@ func TestReleaseOrphanedResources(t *testing.T) {
 		// a single round passes half the time even against an implementation
 		// that gives up on the first failure. Repeating makes the bad-first
 		// order effectively certain to occur.
-		for i := 0; i < 32; i++ {
+		for i := range 32 {
 			bad := &ownerMgr{
 				held:   map[string][]zecTypes.ResourceItem{"default/orphan": {{ID: "eni-1/10.0.0.42", IPv4: "10.0.0.42"}}},
 				relErr: map[string]error{"eni-1/10.0.0.42": errors.New("the platform refused the unassign")},

@@ -20,7 +20,7 @@ func TestGCDebounce(t *testing.T) {
 		t.Fatal("lastGC not recorded after the first gc")
 	}
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		d.gc()
 	}
 	if !d.lastGC.Equal(first) {

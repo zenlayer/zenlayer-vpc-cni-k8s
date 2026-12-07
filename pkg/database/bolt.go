@@ -44,7 +44,7 @@ func NewBoltHandler(bucket string, path string, serializer Serializer, deseriali
 	return boltDb, nil
 }
 
-func (d *BoltDatabase) Put(key string, value interface{}) error {
+func (d *BoltDatabase) Put(key string, value any) error {
 	data, err := d.serializer(value)
 	if err != nil {
 		return err
@@ -84,7 +84,7 @@ func (d *BoltDatabase) load() error {
 	return err
 }
 
-func (d *BoltDatabase) Get(key string) (interface{}, error) {
+func (d *BoltDatabase) Get(key string) (any, error) {
 	value, ok := d.cache.Load(key)
 	if !ok {
 		return nil, ErrNotFound
@@ -92,8 +92,8 @@ func (d *BoltDatabase) Get(key string) (interface{}, error) {
 	return value, nil
 }
 
-func (d *BoltDatabase) List() []interface{} {
-	var values []interface{}
+func (d *BoltDatabase) List() []any {
+	var values []any
 	d.cache.Range(func(_, v any) bool {
 		values = append(values, v)
 		return true
