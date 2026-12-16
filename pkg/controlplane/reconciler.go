@@ -157,6 +157,9 @@ type nodeState struct {
 	limits      factory.InstanceLimitsAttr
 	limitsAt    time.Time
 	verifiedAt  time.Time
+	// limitsWarn is set while limits is not a fresh platform answer; see
+	// refreshLimits.
+	limitsWarn string
 	// passAt is when the last pass started; see minPassInterval.
 	passAt time.Time
 	// silent: the node's Ready condition was Unknown when this pass started;
@@ -377,6 +380,10 @@ func (r *Reconciler) reportAlloc(ns *nodeState, node *corev1.Node, status *v1alp
 	default:
 		ns.lastWarn, ns.allocFailedAt = "", time.Time{}
 		r.allocConditions(status, zn, res)
+	}
+	// After the switch, so the reset above does not cancel it.
+	if ns.limitsWarn != "" {
+		r.warnOnce(ns, node, tracing.EventGetInstanceQuotaFailed, ns.limitsWarn)
 	}
 }
 
@@ -1392,7 +1399,15 @@ func (r *Reconciler) refreshLimits(ns *nodeState) error {
 	if err != nil {
 		return fmt.Errorf("instance limits: %w", err)
 	}
-	ns.limits, ns.limitsAt = l.InstanceLimitsAttr, time.Now()
+	ns.limits = l.InstanceLimitsAttr
+	if l.Source != factory.LimitFromPlatform {
+		// Not a platform answer: use it, but ask again on the next pass
+		// rather than after limitTTL. reportAlloc warns on the Node.
+		ns.limitsWarn = fmt.Sprintf("query network limits failed, using the %s limits %s: %v",
+			l.Source, l.InstanceLimitsAttr, l.SourceCause)
+		return nil
+	}
+	ns.limitsAt, ns.limitsWarn = time.Now(), ""
 	return nil
 }
 

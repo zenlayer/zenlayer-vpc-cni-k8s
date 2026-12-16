@@ -5,6 +5,55 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.3] - 2026-12-16
+
+### Changed
+
+- A node's network limits -- how many interfaces its instance can attach and
+  how many IPv4 addresses each interface can hold -- now come from the
+  platform: the plugin queries `DescribeInstanceTypeNetworkLimits` for the
+  node's instance type, instead of looking its vCPU count up in a table built
+  into the plugin. Instance types whose limits do not follow their vCPU count
+  now get their real capacity. A successful answer is reused for 10 minutes
+  per instance type; with `zec.ipamType=crd`, nodes of the same type share it.
+- When the query fails, the node keeps the last limits the platform gave for
+  its instance type. If there are none yet -- the query failed since the
+  daemon or the controlplane started -- the limits are derived from the vCPU
+  count: `max(2, vCPU / 4)` interfaces (rounded down), and per interface 30
+  IPv4 addresses from 16 vCPU, 15 from 4, 10 from 2, and 6 from 1. This rule
+  differs from the old table: a 2- or 3-vCPU instance gets 10 addresses per
+  interface instead of 6, and from 12 vCPU up an instance gets `vCPU / 4`
+  interfaces, never fewer than the table gave and more at most counts: 3
+  instead of 2 at 12 vCPU, 12 instead of 8 at 48, 32 instead of 16 at 128. A
+  failed query is retried at the next refresh: every 2 minutes with
+  `zec.ipamType=direct`, at the node's next reconcile with `zec.ipamType=crd`.
+- Zenlayer Cloud SDK for Go upgraded to v0.2.63.
+
+### Added
+
+- A Warning event `GetInstanceQuotaFailed` on the Node while its limits are
+  not a current platform answer, naming the limits used, whether they are the
+  last known or the vCPU-derived ones, and the query error. With
+  `zec.ipamType=direct` the daemon records it on each refresh that fails;
+  with `zec.ipamType=crd` the controlplane records it at most once every 10
+  minutes per node while the failure lasts.
+
+### Upgrade notes
+
+- The credentials need permission to call `DescribeInstanceTypeNetworkLimits`.
+  Grant it before upgrading if the AccessKey belongs to a restricted
+  sub-account: without it every node runs on the vCPU-derived limits and
+  reports `GetInstanceQuotaFailed`.
+- No CRD or chart value changes: only the image tag moves. An `image.tag` or
+  `controlplane.deployment.image` the release sets explicitly is kept by
+  `--reset-then-reuse-values` and holds its image on the old version; see
+  "To upgrade a 2.x release" in the README.
+- A node's capacity can go up after the upgrade: the old table gave a 2- or
+  3-vCPU instance 6 addresses per interface (the platform allows 10), and from
+  12 vCPU up often fewer interfaces than the platform allows (see Changed). An
+  instance type whose platform limits do not follow its vCPU count now gets
+  those.
+
 ## [2.0.2] - 2026-12-07
 
 ### Fixed
@@ -532,6 +581,7 @@ chaining upstream Cilium.
   does not declare the `bandwidth` capability, so kubelet does not pass the
   bandwidth annotations to it.
 
+[2.0.3]: https://github.com/zenlayer/zenlayer-vpc-cni-k8s/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/zenlayer/zenlayer-vpc-cni-k8s/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/zenlayer/zenlayer-vpc-cni-k8s/compare/v1.0.0...v2.0.1
 [1.0.0]: https://github.com/zenlayer/zenlayer-vpc-cni-k8s/releases/tag/v1.0.0

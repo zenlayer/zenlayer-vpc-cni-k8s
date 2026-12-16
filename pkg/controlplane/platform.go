@@ -295,6 +295,12 @@ func (p *Platform) DescribeInstancesByIPv4(ip string, pageNum int) (*zecApi.Desc
 	})
 }
 
+func (p *Platform) DescribeInstanceTypeNetworkLimits(types []string) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error) {
+	return call(p, p.read, func(c ec2.EC2) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error) {
+		return c.DescribeInstanceTypeNetworkLimits(types)
+	})
+}
+
 func (p *Platform) DescribeSubnets(ids []string) (*zecApi.DescribeSubnetsResponse, error) {
 	return call(p, p.read, func(c ec2.EC2) (*zecApi.DescribeSubnetsResponse, error) { return c.DescribeSubnets(ids) })
 }

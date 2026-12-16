@@ -37,6 +37,9 @@ func (c *countingEC2) UnAssignPrivateIpAddress(string, []string) (*zecApi.Unassi
 func (c *countingEC2) DescribeInstances([]string) (*zecApi.DescribeInstancesResponse, error) {
 	return nil, nil
 }
+func (c *countingEC2) DescribeInstanceTypeNetworkLimits([]string) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error) {
+	return nil, nil
+}
 func (c *countingEC2) DescribeSubnets([]string) (*zecApi.DescribeSubnetsResponse, error) {
 	return nil, nil
 }

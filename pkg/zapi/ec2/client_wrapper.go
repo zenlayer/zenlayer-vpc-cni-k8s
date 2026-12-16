@@ -139,6 +139,12 @@ func (c *ZecClient) DescribeInstances(instanceIds []string) (*zecApi.DescribeIns
 	return resp, nil
 }
 
+func (c *ZecClient) DescribeInstanceTypeNetworkLimits(instanceTypes []string) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error) {
+	req := zecApi.NewDescribeInstanceTypeNetworkLimitsRequest()
+	req.InstanceTypes = instanceTypes
+	return c.zecClient.DescribeInstanceTypeNetworkLimits(req)
+}
+
 func (c *ZecClient) DescribeSubnets(subnetIds []string) (*zecApi.DescribeSubnetsResponse, error) {
 	req := zecApi.NewDescribeSubnetsRequest()
 	req.SubnetIds = subnetIds

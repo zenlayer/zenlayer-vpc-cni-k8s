@@ -67,7 +67,7 @@ kubectl create secret -n kube-system generic zenlayer-cni-access-key \
 
 # 2. 安装。下面每个 --set 都是必填的，缺少任意一个都会导致渲染失败。
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -315,8 +315,8 @@ tc/tcx BPF 程序是 BPF link，**不会随 agent 卸载而消失，`helm uninst
   `kubernetes.io/arch=amd64` 设置了硬性 node affinity，镜像构建也会拒绝其他 `GOARCH`。
 - 节点为 Zenlayer VPC 实例，具备一个 VPC、该 VPC 中最多 5 个用于分配 Pod IP 的子网，
   以及一个供 controlplane 创建 ENI 时使用的安全组。
-- Zenlayer OpenAPI 静态凭证（access key ID + password），并具有管理 ENI 及其辅助 IP 的权限。
-  凭证只挂载给 controlplane。
+- Zenlayer OpenAPI 静态凭证（access key ID + password），并具有管理 ENI 及其辅助 IP、
+  调用 `DescribeInstanceTypeNetworkLimits` 的权限。凭证只挂载给 controlplane。
 - **运行 controlplane 的节点**具备**公网出向**能力：节点绑定 EIP，或其所属 VPC 配置 NAT 网关。
   Zenlayer OpenAPI 是公网端点，没有内网端点，且只有 controlplane 调用它。controlplane 优先调度到
   控制面节点；如需将其固定在具备出向能力的节点上，请设置 `controlplane.deployment.nodeSelector`。
@@ -359,7 +359,7 @@ controlplane 也接受放在同一目录中的临时（STS）凭证：键为 `Ac
 
 ```sh
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -394,22 +394,22 @@ helm install zenlayer-vpc-cni \
   从 1.0.0 升级请按 [docs/deploy-direct-cn.md](docs/deploy-direct-cn.md) §3.4 操作。
 - `ZecNode` CRD 位于 chart 的 `crds/` 目录，helm 只在**首次安装**时安装它，升级时不会更新。
   升级 chart 前，请先手动应用新版 CRD：
-  `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 | kubectl apply --server-side -f -`。
+  `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 | kubectl apply --server-side -f -`。
 - 升级 2.x 版本的 release：
 
   ```sh
   helm get values zenlayer-vpc-cni -n kube-system    # 显式设置过的值
-  helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
     | kubectl apply --server-side -f -
   helm upgrade zenlayer-vpc-cni oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni \
-    --version 2.0.2 --namespace kube-system --reset-then-reuse-values
+    --version 2.0.3 --namespace kube-system --reset-then-reuse-values
   ```
 
   `--reset-then-reuse-values` 会保留该 release 显式设置的所有值，即第一条命令列出的值，
   无论来自 `--set` 还是 values 文件，也无论是安装时还是之前某次升级时设置的（例如从 1.x
-  升级时传入的 `image.tag`）。列表中有 `image.tag` 时，需要再加上 `--set image.tag=v2.0.2`；
-  有 `controlplane.deployment.image` 时，也要把它改成 2.0.2 的 controlplane 镜像。否则
-  chart 升级了，镜像却仍停留在旧版本。升级后确认镜像为 `v2.0.2`（controlplane 运行在本集群时
+  升级时传入的 `image.tag`）。列表中有 `image.tag` 时，需要再加上 `--set image.tag=v2.0.3`；
+  有 `controlplane.deployment.image` 时，也要把它改成 2.0.3 的 controlplane 镜像。否则
+  chart 升级了，镜像却仍停留在旧版本。升级后确认镜像为 `v2.0.3`（controlplane 运行在本集群时
   才会列出）：
 
   ```sh
@@ -436,7 +436,7 @@ helm install zenlayer-vpc-cni \
 
 ```sh
 helm template zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
   --kube-version 1.30.0 \
   --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
   --set zec.ipamType=crd \
@@ -509,6 +509,9 @@ ssh <节点> 'curl -s 127.0.0.1:11414/healthz'
 ```text
 容量 = (ENI 配额 - 本插件之外挂载的 ENI 数 - 主网卡被排除时为 1，否则为 0) x (每 ENI 地址数 - 1)
 ```
+
+ENI 配额与每 ENI 地址数按实例规格从 OpenAPI（`DescribeInstanceTypeNetworkLimits`）读取，
+每 10 分钟重新读取一次；读取失败时的处理见[故障排查](#故障排查)中的 `GetInstanceQuotaFailed`。
 
 下表按主网卡所在子网已列在 `zec.subnetIDs` 中的情况计算。
 
@@ -603,7 +606,7 @@ daemon 在分配地址前会先比较本节点已记录的 Pod 数与容量上�
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `image.repository` | `docker.io/zenlayer1/zeccni` | init 容器与 `zec-ipam` 的镜像。controlplane 的镜像是这个名字加 `-controlplane`，tag 相同。 |
-| `image.tag` | `v2.0.2` | 镜像 tag，两个镜像共用。 |
+| `image.tag` | `v2.0.3` | 镜像 tag，两个镜像共用。 |
 | `image.pullPolicy` | `IfNotPresent` | 镜像拉取策略。 |
 | `zec.vpcID` | `""` | `controlplane.deployment.enabled` 时**必填**（direct 模式同样必填）；使用 `controlplane.platformUser` 时不生效。Zenlayer VPC ID。所有子网都必须属于它。 |
 | `zec.subnetIDs` | `[]` | 必填条件同 `zec.vpcID`。Pod IP 只来自这些子网，插件新建的网卡也创建在这些子网中。节点主网卡所在子网在其中时，主网卡也参与分配；否则不参与，节点可放置的 Pod 数会减少主网卡对应的那一份（参见[容量规划](#容量规划)）。从旧版本升级时，主网卡子网不在列表中的存量节点会减少这一份容量，随主网卡上的 Pod 退出而逐步生效（地址随 Pod 一起释放；空闲地址的处理参见[容量规划](#容量规划)）。没有其他网卡能够服务 Pod 时，节点将无法放置任何 Pod（crd 模式下 `ALLOCATION` 为 `NoPodInterface`）。最多 5 个，且须位于同一个 VPC 中。 |
@@ -872,7 +875,7 @@ kubectl -n kube-system logs deploy/zenlayer-vpc-cni-controlplane
 | `waiting for OpenAPI credentials` | Secret 已挂载，但无法读取其中的键：键不是 `AccessKeyID` / `AccessKeyPassword`，或值为空。对临时凭证（存在 `SecurityToken` 键）：`AccessKeySecret`、`SecurityToken` 或 `Expiration` 缺失或为空，或 `Expiration` 不是 RFC 3339 格式。 |
 | `waiting for the pod subnets` | 查询子网失败：OpenAPI 拒绝了凭证或无法访问、子网不存在或不属于 `zec.vpcID`，或 `zec.ipStack=dual` 而某个子网没有 IPv6 CIDR。日志中给出具体原因。 |
 | `waiting for the cluster id` | 无法读取 `kube-system` 命名空间（使用其 UID 作为集群 id）：RBAC 缺失或 apiserver 不可达。 |
-| `waiting for the ZecNode CRD` | CRD 未安装。请从 chart 中安装：`helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \| kubectl apply --server-side -f -`。 |
+| `waiting for the ZecNode CRD` | CRD 未安装。请从 chart 中安装：`helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \| kubectl apply --server-side -f -`。 |
 | `credential invalid` / `openapi unreachable` / `clock skew: request signatures rejected` | 运行中出现的全局故障：凭证被拒、无法访问 OpenAPI、controlplane 所在节点时钟偏差过大。同时记录在各节点 `ZecNode` 的 `ALLOCATION` 列和 Node 事件中。 |
 
 IPv6 计费参数不合法（如 `ByTrafficPackage` 缺少 `ipv6PackageSize`）时，controlplane 启动后立即退出，
@@ -908,6 +911,7 @@ kubectl get events -n default --field-selector involvedObject.kind=Node,involved
 | `OpenApiPermissionDenied` | 凭证有效，但缺少 controlplane 所调用的某个 API 的权限，message 中带有该 API。补充授予权限即可，更换密钥无济于事。 |
 | `NodeClockSkew` | 请求因过期被拒：调用方（controlplane 所在节点）的时钟落后于平台。时钟超前不会以这种方式被发现。请先修复时间同步，更换凭证无济于事。 |
 | `OpenApiUnreachable` | 无法连通 OpenAPI 端点，或由端点前面的代理、网关、拦截方代为应答。OpenAPI 没有内网端点，运行 controlplane 的节点必须具备公网出向。 |
+| `GetInstanceQuotaFailed` | 未能通过 `DescribeInstanceTypeNetworkLimits` 读到节点实例规格的 ENI 配额或每 ENI 地址数，message 中带有原因，通常是 OpenAPI 不通或缺少该 API 的权限。节点照常运行：使用该规格上一次读到的值；从未读到过时，按 vCPU 数估算：ENI 数 = max(2, vCPU / 4) 向下取整，每 ENI 地址数在 1、2、4、16 vCPU 起分别为 6、10、15、30。下一次刷新时会重新查询（direct 模式每 2 分钟，crd 模式为下一轮协调）。 |
 | `AttachENIFailed` | 新建的 ENI 挂载到实例失败，message 中带有 attach 的错误以及该 ENI 是否已释放。 |
 | `DaemonStartFailed` | daemon 启动失败，如配置错误、等待 Cilium agent 超时；message 即 daemon 退出时的错误。daemon 连接到 API server 之前的失败不会留下事件。 |
 | `VpcResourceQuotaExceeded` / `InsufficientIpInSubnet` / `OpenApiFlowLimit` | 账号配额已满 / Pod 子网地址耗尽 / OpenAPI 限流。 |

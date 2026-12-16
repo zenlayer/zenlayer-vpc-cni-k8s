@@ -19,6 +19,9 @@ type stubEC2 struct{ err error }
 func (s stubEC2) DescribeInstances([]string) (*zecApi.DescribeInstancesResponse, error) {
 	return nil, s.err
 }
+func (s stubEC2) DescribeInstanceTypeNetworkLimits([]string) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error) {
+	return nil, s.err
+}
 func (s stubEC2) DescribeSubnets([]string) (*zecApi.DescribeSubnetsResponse, error) {
 	return nil, s.err
 }
@@ -81,6 +84,7 @@ func TestMetricEC2WrapperLabelCardinality(t *testing.T) {
 			// WithLabelValues calls.
 			calls := map[string]func(){
 				"DescribeInstances":                  func() { _, _ = w.DescribeInstances(nil) },
+				"DescribeInstanceTypeNetworkLimits":  func() { _, _ = w.DescribeInstanceTypeNetworkLimits(nil) },
 				"DescribeSubnets":                    func() { _, _ = w.DescribeSubnets(nil) },
 				"DescribeVpcs":                       func() { _, _ = w.DescribeVpcs(nil) },
 				"AssignPrivateIpAddress":             func() { _, _ = w.AssignPrivateIpAddress("nic", nil, 1) },

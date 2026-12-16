@@ -16,12 +16,12 @@ import (
 
 // InstanceLimitsAttr holds the per-instance quota, before anything the node has
 // done with it. IPv4MaxPerENI counts the interface's own primary address, so an
-// interface serves at most IPv4MaxPerENI-1 pods. IPv6CidrMaxPerENI is not in the
-// published spec table: one /96 per interface is what the datapath assumes.
+// interface serves at most IPv4MaxPerENI-1 pods. IPv6CidrMaxPerENI is not
+// reported by the platform: one /96 per interface is what the datapath assumes.
 type InstanceLimitsAttr struct {
-	// ENIQuota is the per-instance cap on network interfaces, resolved from a
-	// spec table keyed on vCPU (see resolveFromSpecTable). It is the only cap
-	// this daemon models: nothing here tracks a limit above the instance.
+	// ENIQuota is the per-instance cap on network interfaces, the instance's
+	// own included (see LimitProvider). It is the only cap this daemon models:
+	// nothing here tracks a limit above the instance.
 	ENIQuota          int
 	IPv4MaxPerENI     int
 	IPv6CidrMaxPerENI int
@@ -41,6 +41,12 @@ type InstanceLimits struct {
 	// named for creation.
 	ENIManaged int
 	Cordon     bool
+
+	// Source and SourceCause say where InstanceLimitsAttr came from and, when
+	// not from a fresh platform answer, which query failed. Set only on what
+	// GetInstanceLimit returns.
+	Source      LimitSource
+	SourceCause error
 }
 
 // String renders the quota fields alone. InstanceLimits.String adds what only
@@ -74,11 +80,10 @@ func (l *InstanceLimits) String() string {
 //	ENIQuota - totalAttached + cniCreated
 //
 // which goes below zero whenever more interfaces than the quota allows are
-// attached that the CNI did not create. No misuse is needed: ENIQuota comes
-// from a hardcoded spec table keyed on vCPU, rounding DOWN to the nearest tier
-// (see resolveFromSpecTable), and the table has no row between 8 and 16 vCPU --
-// a 9-15 vCPU instance is told 2. If the platform in fact allows more there and
-// four interfaces end up attached, this reaches -2.
+// attached that the CNI did not create. No misuse is needed: an operator can
+// attach interfaces by hand beyond the quota's share left to the CNI, and until
+// the platform has answered ENIQuota is a default computed from the vCPU count
+// (see defaultLimit). Four attached against a quota of 2 reaches -2.
 //
 // The clamp is here rather than at each call site because it used to return a
 // negative, and all three consumers of the capacity derived from it read that

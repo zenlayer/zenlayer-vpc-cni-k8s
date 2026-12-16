@@ -50,7 +50,7 @@ kubectl create secret -n kube-system generic zenlayer-cni-access-key \
 
 ```sh
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
   --namespace kube-system \
   --set-string zec.vpcID=<vpc-id> \
   --set-string 'zec.subnetIDs={<subnet-id-1>,<subnet-id-2>}' \

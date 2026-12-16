@@ -145,8 +145,7 @@ type ZecAPIImpl struct {
 	// it into the pool, false leaves it alone. See isManagedENI.
 	manageUntaggedENI bool
 
-	// limits resolves the per-instance vNIC / IP quotas. Injected so a future
-	// API-backed provider drops in without touching this type.
+	// limits resolves the per-instance vNIC / IP quotas from the platform.
 	limits LimitProvider
 
 	// primaryENIID is the instance's own interface, used to refuse operations
@@ -1245,14 +1244,21 @@ func (e *ZecAPIImpl) GetInstanceLimit() (*InstanceLimits, error) {
 	}
 	instance := resp.Response.DataSet[0]
 
-	attr, err := e.limits.GetLimit(context.Background(),
-		zecCom.ToString(instance.InstanceType), zecCom.ToInteger(instance.Cpu))
+	instanceType := zecCom.ToString(instance.InstanceType)
+	res, err := e.limits.GetLimit(context.Background(), instanceType, zecCom.ToInteger(instance.Cpu))
 	if err != nil {
 		log.Errorf("Resolve instance networking limits failed: %v", err)
 		return nil, err
 	}
+	attr := res.InstanceLimitsAttr
+	if res.Source != LimitFromPlatform {
+		msg := fmt.Sprintf("query network limits of instance type %s failed, using the %s limits %s: %v",
+			instanceType, res.Source, attr, res.Cause)
+		log.Warn(msg)
+		_ = tracing.RecordNodeEvent(v1.EventTypeWarning, tracing.EventGetInstanceQuotaFailed, msg)
+	}
 
-	limit := &InstanceLimits{InstanceLimitsAttr: attr}
+	limit := &InstanceLimits{InstanceLimitsAttr: attr, Source: res.Source, SourceCause: res.Cause}
 
 	// Only the quota fields are known here: ENIManaged and ENIUnmanaged are
 	// filled in later by the limit manager, and printing their zero values
@@ -1491,7 +1497,7 @@ func New(apiClient ec2.EC2, ipStack types.IPStack, subnetMgr SubnetManager, inst
 		ec2Client:              apiClient,
 		InstanceMetadataGetter: instanceMetadata,
 		subnetMgr:              subnetMgr,
-		limits:                 NewLimitProvider(),
+		limits:                 NewLimitProvider(apiClient),
 		// Stamped on every ENI this daemon creates and used to recognize them
 		// again -- see utils.CniENITags.
 		tags:      utils.CniENITags(instanceMetadata.GetInstanceId(), clusterID),
@@ -1519,7 +1525,7 @@ func NewForInstance(apiClient ec2.EC2, ipStack types.IPStack, subnetMgr SubnetMa
 		ec2Client:              apiClient,
 		InstanceMetadataGetter: instance,
 		subnetMgr:              subnetMgr,
-		limits:                 NewLimitProvider(),
+		limits:                 NewLimitProvider(apiClient),
 		tags:                   utils.CniENITags(instance.GetInstanceId(), clusterID),
 		clusterID:              clusterID,
 	}

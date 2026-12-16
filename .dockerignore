@@ -8,6 +8,7 @@ output/
 .git/
 .gitignore
 .github/
+.tmp/
 
 # Chart and docs play no part in the image
 chart/

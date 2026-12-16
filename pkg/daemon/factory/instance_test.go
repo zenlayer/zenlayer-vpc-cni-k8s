@@ -14,9 +14,9 @@ import (
 // A negative "available" is not a value this function may return: AllocatableIPs
 // multiplies by it, and that figure sizes the pool's ticket channel (make()
 // panics on a negative) and bounds the evictor's "len(pods) >= limit". The raw
-// arithmetic does go below zero -- ENIQuota comes from a spec table that rounds
-// a between-tier vCPU count down, so an instance can legitimately carry more
-// interfaces than the table admits.
+// arithmetic does go below zero -- interfaces attached by hand count against
+// the quota too, so an instance can legitimately carry more interfaces than the
+// quota admits.
 func TestENIAvailableNeverNegative(t *testing.T) {
 	for _, tt := range []struct {
 		name string

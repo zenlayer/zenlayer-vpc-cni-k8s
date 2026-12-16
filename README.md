@@ -72,7 +72,7 @@ kubectl create secret -n kube-system generic zenlayer-cni-access-key \
 
 # 2. Install. Every --set below is required; rendering fails without them.
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -409,8 +409,8 @@ counters stay at zero, so inspecting kube-proxy reveals nothing.
   that VPC for Pod IPs, and a security group for the ENIs that the controlplane
   creates.
 - Zenlayer OpenAPI static credentials (access key ID + password) with
-  permission to manage ENIs and their secondary IPs. Only the controlplane
-  mounts them.
+  permission to manage ENIs and their secondary IPs, and to call
+  `DescribeInstanceTypeNetworkLimits`. Only the controlplane mounts them.
 - **Public** outbound internet access from **the nodes that run the
   controlplane**, through an EIP bound to the node or a NAT gateway on its VPC.
   The Zenlayer OpenAPI is a public endpoint with no internal endpoint, and only
@@ -464,7 +464,7 @@ nodes mount no credentials at all. If the Secret has a different name, pass
 
 ```sh
 helm install zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
   --namespace kube-system \
   --set zec.ipamType=crd \
   --set controlplane.deployment.enabled=true \
@@ -511,25 +511,25 @@ helm install zenlayer-vpc-cni \
 - The `ZecNode` CRD is in the chart's `crds/` directory, which Helm installs
   on the **first install only** and never upgrades. Before upgrading the chart,
   apply the new CRD manually:
-  `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 | kubectl apply --server-side -f -`.
+  `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 | kubectl apply --server-side -f -`.
 - To upgrade a 2.x release:
 
   ```sh
   helm get values zenlayer-vpc-cni -n kube-system    # the values set explicitly
-  helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
     | kubectl apply --server-side -f -
   helm upgrade zenlayer-vpc-cni oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni \
-    --version 2.0.2 --namespace kube-system --reset-then-reuse-values
+    --version 2.0.3 --namespace kube-system --reset-then-reuse-values
   ```
 
   `--reset-then-reuse-values` keeps every value the release sets explicitly --
   what the first command lists -- whether it came from `--set` or a values
   file, at install or at an earlier upgrade (an `image.tag` passed when
   upgrading from 1.x, for instance). If that list has `image.tag`, add
-  `--set image.tag=v2.0.2`; if it has `controlplane.deployment.image`, set that
-  to the 2.0.2 controlplane image too. Otherwise the chart is upgraded while
+  `--set image.tag=v2.0.3`; if it has `controlplane.deployment.image`, set that
+  to the 2.0.3 controlplane image too. Otherwise the chart is upgraded while
   the images stay on the old version. After the upgrade, check that the images
-  are `v2.0.2` (the controlplane is listed only where it runs in the cluster):
+  are `v2.0.3` (the controlplane is listed only where it runs in the cluster):
 
   ```sh
   kubectl -n kube-system get ds,deploy -l 'app in (zenlayer-vpc-cni,zenlayer-vpc-cni-controlplane)' \
@@ -560,7 +560,7 @@ chart assumes a cluster older than 1.30 and refuses to render.
 
 ```sh
 helm template zenlayer-vpc-cni \
-  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \
+  oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \
   --kube-version 1.30.0 \
   --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy \
   --set zec.ipamType=crd \
@@ -644,6 +644,11 @@ The number of Pod addresses a node can hand out follows from its instance size:
 ```text
 capacity = (ENI quota - ENIs attached outside this plugin - (1 if the primary ENI is excluded, else 0)) x (addresses per ENI - 1)
 ```
+
+The ENI quota and addresses per ENI are read for the instance type from the
+OpenAPI (`DescribeInstanceTypeNetworkLimits`) and read again every 10 minutes;
+when they cannot be read, see `GetInstanceQuotaFailed` under
+[Troubleshooting](#troubleshooting).
 
 The table below assumes the primary ENI's subnet is listed in `zec.subnetIDs`.
 
@@ -773,7 +778,7 @@ neither what the controlplane reads nor the "DaemonSet itself" row; see below.
 | Value | Default | Description |
 | --- | --- | --- |
 | `image.repository` | `docker.io/zenlayer1/zeccni` | Image for the init container and `zec-ipam`. The controlplane's image is this name with `-controlplane` appended, with the same tag. |
-| `image.tag` | `v2.0.2` | Image tag of both images. |
+| `image.tag` | `v2.0.3` | Image tag of both images. |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy. |
 | `zec.vpcID` | `""` | **Required** with `controlplane.deployment.enabled` (and in direct mode); unused with `controlplane.platformUser`. Zenlayer VPC ID. All subnets must belong to this VPC. |
 | `zec.subnetIDs` | `[]` | **Required** under the same conditions as `zec.vpcID`. The only subnets that Pod IPs come from; interfaces that the plugin creates are placed in them. A node's primary interface serves Pods only when its subnet is listed. Otherwise, the node holds fewer Pods by that interface's share, and a node where no other interface can serve Pods holds none (in crd mode, `NoPodInterface`). On upgrade, existing nodes whose primary subnet is not listed lose that share as the Pods holding addresses there terminate, and those addresses are released with them; see [Capacity planning](#capacity-planning) for idle addresses. At most 5, all in the same VPC. |
@@ -1111,7 +1116,7 @@ kubectl -n kube-system logs deploy/zenlayer-vpc-cni-controlplane
 | `waiting for OpenAPI credentials` | The Secret is mounted but its keys cannot be read: they are not `AccessKeyID` / `AccessKeyPassword`, or one is empty. For a temporary credential (a `SecurityToken` key is present): `AccessKeySecret`, `SecurityToken` or `Expiration` is missing or empty, or `Expiration` is not an RFC 3339 time. |
 | `waiting for the cluster id` | The `kube-system` namespace, whose UID tags the interfaces that this cluster creates, cannot be read: RBAC is missing or the API server is unreachable. |
 | `waiting for the pod subnets` | The subnet lookup failed: the OpenAPI rejected the credential or cannot be reached, a subnet does not exist or is not in `zec.vpcID`, or `zec.ipStack=dual` is set and a subnet has no IPv6 CIDR. The log states the exact cause. |
-| `waiting for the ZecNode CRD` | The CRD is not installed. Install it from the chart: `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.2 \| kubectl apply --server-side -f -`. |
+| `waiting for the ZecNode CRD` | The CRD is not installed. Install it from the chart: `helm show crds oci://registry-1.docker.io/zenlayer1/zenlayer-vpc-cni --version 2.0.3 \| kubectl apply --server-side -f -`. |
 | `credential invalid` / `openapi unreachable` / `clock skew: request signatures rejected` | A cluster-wide failure while running: the credential was rejected, the OpenAPI cannot be reached, or the clock on the controlplane's node is too far off. Also shown in every `ZecNode`'s `ALLOCATION` column and in Node events. |
 
 Invalid IPv6 billing values (such as `ByTrafficPackage` without
@@ -1152,6 +1157,7 @@ kubectl get events -n default --field-selector involvedObject.kind=Node,involved
 | `OpenApiPermissionDenied` | The credential is valid but lacks permission for an API that the controlplane calls; the message names the API. Grant the permission; a new key does not help. |
 | `NodeClockSkew` | Requests were rejected as expired: the caller's clock (on the controlplane's node) is behind the platform's. A clock running ahead is not detected this way. Fix time synchronization first; a new credential does not help. |
 | `OpenApiUnreachable` | The OpenAPI endpoint could not be reached, or something in front of it (a proxy, a gateway, a block) answered instead. The OpenAPI has no internal endpoint, so the nodes running the controlplane need outbound internet access. |
+| `GetInstanceQuotaFailed` | The ENI quota or addresses per ENI for the node's instance type could not be read from `DescribeInstanceTypeNetworkLimits`; the message names the cause, typically connectivity or a missing permission for that API. The node keeps running on the limits last read for that instance type or, if none were ever read, on limits computed from its vCPU count: ENIs = max(2, vCPU / 4) rounded down; addresses per ENI 6, 10, 15 or 30 from 1, 2, 4 or 16 vCPU. The query is repeated at the next refresh (every 2 minutes in direct mode, the next pass in crd mode). |
 | `AttachENIFailed` | A newly created ENI could not be attached to the instance. The message contains the attach error and whether the ENI was freed. |
 | `DaemonStartFailed` | A daemon startup failure, such as an invalid configuration or a timeout while waiting for the Cilium agent; the message is the error with which the daemon exited. A failure before the daemon reaches the API server produces no event. |
 | `VpcResourceQuotaExceeded` / `InsufficientIpInSubnet` / `OpenApiFlowLimit` | Account quota reached / Pod subnet out of addresses / OpenAPI throttling. |

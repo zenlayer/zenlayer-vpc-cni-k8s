@@ -36,6 +36,10 @@ type IPv6Billing struct {
 // over the cloud SDK; metrics.MetricEC2Wrapper decorates it, and tests fake it.
 type EC2 interface {
 	DescribeInstances(instanceIds []string) (*zecApi.DescribeInstancesResponse, error)
+	// DescribeInstanceTypeNetworkLimits returns, per instance type, how many
+	// NICs an instance may carry and how many private IPv4 addresses each NIC
+	// may hold, both counting the primary.
+	DescribeInstanceTypeNetworkLimits(instanceTypes []string) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error)
 	DescribeSubnets(subnetIds []string) (*zecApi.DescribeSubnetsResponse, error)
 	DescribeVpcs(vpcIds []string) (*zecApi.DescribeVpcsResponse, error)
 	AssignPrivateIpAddress(nicId string, addresses []string, count int) (*zecApi.BatchAssignNetworkInterfaceIpv4Response, error)

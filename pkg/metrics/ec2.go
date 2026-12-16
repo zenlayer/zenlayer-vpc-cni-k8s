@@ -173,6 +173,17 @@ func (m *MetricEC2Wrapper) DescribeInstances(instanceIds []string) (*zecApi.Desc
 	return resp, err
 }
 
+func (m *MetricEC2Wrapper) DescribeInstanceTypeNetworkLimits(instanceTypes []string) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error) {
+	start := time.Now()
+	resp, err := m.ec2SVC.DescribeInstanceTypeNetworkLimits(instanceTypes)
+	Ec2ApiReq.WithLabelValues("DescribeInstanceTypeNetworkLimits").Inc()
+	Ec2APILatency.WithLabelValues("DescribeInstanceTypeNetworkLimits", fmt.Sprint(err != nil), ZecReqErrCode(err)).Observe(MsSince(start))
+	if err != nil {
+		ZecAPIErrInc("DescribeInstanceTypeNetworkLimits", err)
+	}
+	return resp, err
+}
+
 func (m *MetricEC2Wrapper) DescribeSubnets(subnetIds []string) (*zecApi.DescribeSubnetsResponse, error) {
 	start := time.Now()
 	resp, err := m.ec2SVC.DescribeSubnets(subnetIds)

@@ -45,16 +45,18 @@ type fakeNIC struct {
 }
 
 type fakeNode struct {
-	nics       []*fakeNIC
-	perENI     int
-	quota      int
-	nextIP     int
-	created    int
-	freed      []string
-	unassigned []string
-	assignErr  error
-	createErr  error
-	v6Assigned []string
+	// limitSource is where GetInstanceLimit says its limits came from.
+	limitSource factory.LimitSource
+	nics        []*fakeNIC
+	perENI      int
+	quota       int
+	nextIP      int
+	created     int
+	freed       []string
+	unassigned  []string
+	assignErr   error
+	createErr   error
+	v6Assigned  []string
 	// createUntagged: interfaces come back without this plugin's tags, as
 	// when the credential may create but not tag.
 	createUntagged bool
@@ -101,6 +103,10 @@ func (f *fakeNode) IsOwnENI(nic *zecApi.NicInfo) bool {
 func (f *fakeNode) GetInstanceLimit() (*factory.InstanceLimits, error) {
 	l := &factory.InstanceLimits{}
 	l.ENIQuota, l.IPv4MaxPerENI = f.quota, f.perENI
+	l.Source = f.limitSource
+	if l.Source != factory.LimitFromPlatform {
+		l.SourceCause = errors.New("api unavailable")
+	}
 	return l, nil
 }
 
@@ -1619,5 +1625,41 @@ func TestPickSubnetFallbackUsesCounts(t *testing.T) {
 	r.Subnets = twoSubnets{second: 5}
 	if got, free, _, _ := r.pickSubnet(full); got != "subnet-2" || free != 5 {
 		t.Fatalf("picked %q (free %d); want subnet-2 with its count", got, free)
+	}
+}
+
+// Limits that are not a fresh platform answer are used, asked for again on the
+// next pass rather than after limitTTL, and reported on the Node.
+func TestRefreshLimitsFallbackRetriesAndWarns(t *testing.T) {
+	rec := record.NewFakeRecorder(10)
+	r := testReconciler("ipv4")
+	r.Recorder = rec
+	fn := primaryOnly()
+	fn.limitSource = factory.LimitFromDefault
+	ns, node := &nodeState{api: fn}, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}}
+
+	if err := r.refreshLimits(ns); err != nil {
+		t.Fatal(err)
+	}
+	if ns.limits.ENIQuota != fn.quota || !ns.limitsAt.IsZero() || ns.limitsWarn == "" {
+		t.Fatalf("limits %v, limitsAt %v, warn %q; want the limits used, no refresh time, a warning",
+			ns.limits, ns.limitsAt, ns.limitsWarn)
+	}
+	r.reportAlloc(ns, node, &v1alpha1.ZecNodeStatus{}, zecNode(1), addrResult{})
+	select {
+	case e := <-rec.Events:
+		if !strings.Contains(e, tracing.EventGetInstanceQuotaFailed) {
+			t.Errorf("event %q; want reason %s", e, tracing.EventGetInstanceQuotaFailed)
+		}
+	default:
+		t.Fatal("no Warning on the Node")
+	}
+
+	fn.limitSource = factory.LimitFromPlatform
+	if err := r.refreshLimits(ns); err != nil {
+		t.Fatal(err)
+	}
+	if ns.limitsAt.IsZero() || ns.limitsWarn != "" {
+		t.Fatalf("limitsAt %v, warn %q; want a refresh time and no warning", ns.limitsAt, ns.limitsWarn)
 	}
 }

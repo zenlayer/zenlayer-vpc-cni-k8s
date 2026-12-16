@@ -10,135 +10,199 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	zecApi "github.com/zenlayer/zenlayercloud-sdk-go/zenlayercloud/zec20250901"
 )
 
-// Every tier the instance specification actually publishes. Both documented
-// tables (z4a/z4ah and z2a/z2i/z3a/z4i) carry these same numbers.
-func TestResolveFromSpecTableMatchesPublishedTiers(t *testing.T) {
+func TestDefaultLimit(t *testing.T) {
 	tests := []struct {
-		vcpu         int
-		wantVNICs    int
-		wantIPPerENI int
+		vcpu      int
+		wantVNICs int
+		wantIPs   int
 	}{
 		{1, 2, 6},
-		{2, 2, 6},
+		{2, 2, 10},
+		{3, 2, 10},
 		{4, 2, 15},
-		{7, 2, 15},
 		{8, 2, 15},
+		{12, 3, 15},
+		{15, 3, 15},
 		{16, 4, 30},
-		{32, 8, 30},
-		{64, 16, 30},
+		{20, 5, 30},
+		{24, 6, 30},
+		{48, 12, 30},
+		{128, 32, 30},
+		{129, 32, 30},
 	}
 	for _, tt := range tests {
-		got, err := resolveFromSpecTable(context.Background(), "z4a.large", tt.vcpu)
+		got, err := defaultLimit("z2a.cpu.x", tt.vcpu)
 		if err != nil {
 			t.Fatalf("%d vCPU: %v", tt.vcpu, err)
 		}
-		if got.ENIQuota != tt.wantVNICs {
-			t.Errorf("%d vCPU: ENIQuota = %d, want %d", tt.vcpu, got.ENIQuota, tt.wantVNICs)
-		}
-		if got.IPv4MaxPerENI != tt.wantIPPerENI {
-			t.Errorf("%d vCPU: IPv4MaxPerENI = %d, want %d", tt.vcpu, got.IPv4MaxPerENI, tt.wantIPPerENI)
+		want := InstanceLimitsAttr{ENIQuota: tt.wantVNICs, IPv4MaxPerENI: tt.wantIPs, IPv6CidrMaxPerENI: 1}
+		if got != want {
+			t.Errorf("%d vCPU: got %s, want %s", tt.vcpu, got, want)
 		}
 	}
-}
-
-// A vCPU count between two published tiers must round DOWN. Overstating a
-// limit makes the daemon claim capacity the platform refuses.
-func TestResolveFromSpecTableRoundsDown(t *testing.T) {
-	tests := []struct {
-		vcpu         int
-		wantVNICs    int
-		wantIPPerENI int
-	}{
-		{3, 2, 6},     // between the 2 and 7 tiers
-		{12, 2, 15},   // between 8 and 16
-		{24, 4, 30},   // between 16 and 32
-		{48, 8, 30},   // between 32 and 64
-		{128, 16, 30}, // above the largest published tier
-	}
-	for _, tt := range tests {
-		got, err := resolveFromSpecTable(context.Background(), "z2a.xlarge", tt.vcpu)
-		if err != nil {
-			t.Fatalf("%d vCPU: %v", tt.vcpu, err)
-		}
-		if got.ENIQuota != tt.wantVNICs || got.IPv4MaxPerENI != tt.wantIPPerENI {
-			t.Errorf("%d vCPU: got {%d vNIC, %d IP}, want {%d, %d}",
-				tt.vcpu, got.ENIQuota, got.IPv4MaxPerENI, tt.wantVNICs, tt.wantIPPerENI)
-		}
-	}
-}
-
-func TestResolveFromSpecTableRejectsBadVCPU(t *testing.T) {
 	for _, vcpu := range []int{0, -1} {
-		if _, err := resolveFromSpecTable(context.Background(), "z2a.small", vcpu); err == nil {
+		if _, err := defaultLimit("z2a.cpu.x", vcpu); err == nil {
 			t.Errorf("vcpu=%d: want an error, got nil", vcpu)
 		}
 	}
 }
 
-func TestGetLimitCaches(t *testing.T) {
-	var calls int32
-	p := newLimitProvider(func(context.Context, string, int) (InstanceLimitsAttr, error) {
-		atomic.AddInt32(&calls, 1)
-		return InstanceLimitsAttr{ENIQuota: 4, IPv4MaxPerENI: 30}, nil
-	}, time.Hour)
+// fakeClock is a settable clock for limitCache.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
 
-	for range 5 {
-		got, err := p.GetLimit(context.Background(), "z4a.large", 16)
-		if err != nil {
+func (c *fakeClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// scripted answers each fetch with the next result; the last one repeats.
+type scripted struct {
+	mu      sync.Mutex
+	calls   int
+	results []fetchResult
+}
+
+type fetchResult struct {
+	attr InstanceLimitsAttr
+	err  error
+}
+
+func (s *scripted) fetch(context.Context, string) (InstanceLimitsAttr, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.results[min(s.calls, len(s.results)-1)]
+	s.calls++
+	return r.attr, r.err
+}
+
+func (s *scripted) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.calls }
+
+func newTestProvider(s *scripted) (*limitProvider, *fakeClock) {
+	clock := &fakeClock{t: time.Unix(1_700_000_000, 0)}
+	cache := newLimitCache()
+	cache.now = clock.now
+	return &limitProvider{cache: cache, fetch: s.fetch}, clock
+}
+
+var (
+	platformAttr = InstanceLimitsAttr{ENIQuota: 5, IPv4MaxPerENI: 30, IPv6CidrMaxPerENI: 1}
+	errAPI       = errors.New("api unavailable")
+)
+
+func TestGetLimitPlatformAnswerReusedForInterval(t *testing.T) {
+	s := &scripted{results: []fetchResult{{attr: platformAttr}}}
+	p, clock := newTestProvider(s)
+
+	for range 3 {
+		got, err := p.GetLimit(context.Background(), "z2a.std.9", 9)
+		if err != nil || got.Source != LimitFromPlatform || got.InstanceLimitsAttr != platformAttr {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+		clock.add(limitQueryInterval / 4)
+	}
+	if n := s.count(); n != 1 {
+		t.Fatalf("fetched %d times within the interval, want 1", n)
+	}
+
+	clock.add(limitQueryInterval)
+	if _, err := p.GetLimit(context.Background(), "z2a.std.9", 9); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count(); n != 2 {
+		t.Errorf("fetched %d times after the interval, want 2", n)
+	}
+}
+
+// Never answered: the vCPU default, and a failure starts no wait -- the next
+// call asks again.
+func TestGetLimitDefaultThenRecovers(t *testing.T) {
+	s := &scripted{results: []fetchResult{{err: errAPI}, {attr: platformAttr}}}
+	p, _ := newTestProvider(s)
+
+	got, err := p.GetLimit(context.Background(), "z2a.std.9", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := InstanceLimitsAttr{ENIQuota: 2, IPv4MaxPerENI: 10, IPv6CidrMaxPerENI: 1}
+	if got.Source != LimitFromDefault || got.InstanceLimitsAttr != want || !errors.Is(got.Cause, errAPI) {
+		t.Fatalf("got %+v, want the 2 vCPU default with the cause", got)
+	}
+
+	got, err = p.GetLimit(context.Background(), "z2a.std.9", 2)
+	if err != nil || got.Source != LimitFromPlatform || got.InstanceLimitsAttr != platformAttr {
+		t.Fatalf("second call: got %+v, %v; want the platform answer", got, err)
+	}
+	if n := s.count(); n != 2 {
+		t.Errorf("fetched %d times, want 2", n)
+	}
+}
+
+// Answered once, then failing: the last answer, not the default.
+func TestGetLimitKeepsLastKnown(t *testing.T) {
+	s := &scripted{results: []fetchResult{{attr: platformAttr}, {err: errAPI}}}
+	p, clock := newTestProvider(s)
+
+	if _, err := p.GetLimit(context.Background(), "z2a.std.9", 2); err != nil {
+		t.Fatal(err)
+	}
+	clock.add(limitQueryInterval)
+	for range 2 {
+		got, err := p.GetLimit(context.Background(), "z2a.std.9", 2)
+		if err != nil || got.Source != LimitFromLastKnown || got.InstanceLimitsAttr != platformAttr {
+			t.Fatalf("got %+v, %v; want the last known answer", got, err)
+		}
+	}
+	// Each failed call asked again.
+	if n := s.count(); n != 3 {
+		t.Errorf("fetched %d times, want 3", n)
+	}
+}
+
+func TestGetLimitNoAnswerNoVCPU(t *testing.T) {
+	p, _ := newTestProvider(&scripted{results: []fetchResult{{err: errAPI}}})
+	if _, err := p.GetLimit(context.Background(), "z2a.std.9", 0); !errors.Is(err, errAPI) {
+		t.Errorf("err = %v, want one wrapping %v", err, errAPI)
+	}
+}
+
+// Types are cached apart.
+func TestGetLimitPerType(t *testing.T) {
+	s := &scripted{results: []fetchResult{{attr: platformAttr}}}
+	p, _ := newTestProvider(s)
+	for _, typ := range []string{"z2a.cpu.4", "z2a.cpu.8", "z2a.cpu.4"} {
+		if _, err := p.GetLimit(context.Background(), typ, 4); err != nil {
 			t.Fatal(err)
 		}
-		if got.ENIQuota != 4 {
-			t.Fatalf("ENIQuota = %d, want 4", got.ENIQuota)
-		}
 	}
-	if n := atomic.LoadInt32(&calls); n != 1 {
-		t.Errorf("resolve called %d times, want 1 (the rest should hit the cache)", n)
-	}
-
-	// A different key must not be served from the first entry.
-	if _, err := p.GetLimit(context.Background(), "z4a.large", 32); err != nil {
-		t.Fatal(err)
-	}
-	if n := atomic.LoadInt32(&calls); n != 2 {
-		t.Errorf("resolve called %d times after a second key, want 2", n)
+	if n := s.count(); n != 2 {
+		t.Errorf("fetched %d times for two types, want 2", n)
 	}
 }
 
-func TestGetLimitExpiresAfterTTL(t *testing.T) {
-	var calls int32
-	p := newLimitProvider(func(context.Context, string, int) (InstanceLimitsAttr, error) {
-		atomic.AddInt32(&calls, 1)
-		return InstanceLimitsAttr{ENIQuota: 2}, nil
-	}, 50*time.Millisecond)
-
-	if _, err := p.GetLimit(context.Background(), "z2a.small", 2); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(120 * time.Millisecond)
-	if _, err := p.GetLimit(context.Background(), "z2a.small", 2); err != nil {
-		t.Fatal(err)
-	}
-	if n := atomic.LoadInt32(&calls); n != 2 {
-		t.Errorf("resolve called %d times, want 2 (the entry should have expired)", n)
-	}
-}
-
-// Concurrent callers for the same key collapse into one resolve.
+// Concurrent callers for one type collapse into one query.
 func TestGetLimitSingleflight(t *testing.T) {
 	var calls int32
 	release := make(chan struct{})
-	p := newLimitProvider(func(context.Context, string, int) (InstanceLimitsAttr, error) {
+	p, _ := newTestProvider(nil)
+	p.fetch = func(context.Context, string) (InstanceLimitsAttr, error) {
 		atomic.AddInt32(&calls, 1)
-		<-release // hold the flight open so the others pile up behind it
-		return InstanceLimitsAttr{ENIQuota: 8}, nil
-	}, time.Hour)
+		<-release
+		return platformAttr, nil
+	}
 
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			if _, err := p.GetLimit(context.Background(), "z4a.8xlarge", 32); err != nil {
+			if _, err := p.GetLimit(context.Background(), "z2a.cpu.32", 32); err != nil {
 				t.Error(err)
 			}
 		})
@@ -148,29 +212,99 @@ func TestGetLimitSingleflight(t *testing.T) {
 	wg.Wait()
 
 	if n := atomic.LoadInt32(&calls); n != 1 {
-		t.Errorf("resolve called %d times for 10 concurrent callers, want 1", n)
+		t.Errorf("fetched %d times for 10 concurrent callers, want 1", n)
 	}
 }
 
-// A failed resolve must not be cached, and must not be reported as success.
-func TestGetLimitDoesNotCacheFailures(t *testing.T) {
-	var calls int32
-	wantErr := errors.New("api unavailable")
-	p := newLimitProvider(func(context.Context, string, int) (InstanceLimitsAttr, error) {
-		if atomic.AddInt32(&calls, 1) == 1 {
-			return InstanceLimitsAttr{}, wantErr
-		}
-		return InstanceLimitsAttr{ENIQuota: 2}, nil
-	}, time.Hour)
+type networkLimitsEC2 struct {
+	*countingEC2
+	resp *zecApi.DescribeInstanceTypeNetworkLimitsResponse
+	err  error
+	got  []string
+}
 
-	if _, err := p.GetLimit(context.Background(), "z2a.small", 1); !errors.Is(err, wantErr) {
-		t.Fatalf("first call err = %v, want %v", err, wantErr)
+func (n *networkLimitsEC2) DescribeInstanceTypeNetworkLimits(types []string) (*zecApi.DescribeInstanceTypeNetworkLimitsResponse, error) {
+	n.got = types
+	return n.resp, n.err
+}
+
+func limitsResp(items ...*zecApi.InstanceTypeNetworkLimit) *zecApi.DescribeInstanceTypeNetworkLimitsResponse {
+	return &zecApi.DescribeInstanceTypeNetworkLimitsResponse{
+		Response: &zecApi.DescribeInstanceTypeNetworkLimitsResponseParams{NetworkLimitSet: items},
 	}
-	got, err := p.GetLimit(context.Background(), "z2a.small", 1)
+}
+
+func limitItem(typ string, nics, ips *int) *zecApi.InstanceTypeNetworkLimit {
+	return &zecApi.InstanceTypeNetworkLimit{InstanceType: &typ, MaxNicCount: nics, MaxIpv4PerNic: ips}
+}
+
+func TestFetchNetworkLimits(t *testing.T) {
+	ok := &networkLimitsEC2{resp: limitsResp(limitItem("z2a.std.9", new(5), new(30)))}
+	got, err := fetchNetworkLimits(ok, "z2a.std.9")
 	if err != nil {
-		t.Fatalf("second call: %v", err)
+		t.Fatal(err)
 	}
-	if got.ENIQuota != 2 {
-		t.Errorf("ENIQuota = %d, want 2 (the retry should have been attempted)", got.ENIQuota)
+	if got != platformAttr {
+		t.Errorf("got %s, want %s", got, platformAttr)
+	}
+	if len(ok.got) != 1 || ok.got[0] != "z2a.std.9" {
+		t.Errorf("queried %v, want only the instance's own type", ok.got)
+	}
+
+	bad := map[string]*networkLimitsEC2{
+		"api error":     {err: errors.New("INVALID_INSTANCE_TYPE_NOT_FOUND")},
+		"nil response":  {},
+		"type missing":  {resp: limitsResp(limitItem("z2a.cpu.8", new(2), new(15)))},
+		"nil nic count": {resp: limitsResp(limitItem("z2a.std.9", nil, new(15)))},
+		"zero ip count": {resp: limitsResp(limitItem("z2a.std.9", new(2), new(0)))},
+	}
+	for name, c := range bad {
+		if _, err := fetchNetworkLimits(c, "z2a.std.9"); err == nil {
+			t.Errorf("%s: want an error, got nil", name)
+		}
+	}
+	if _, err := fetchNetworkLimits(ok, ""); err == nil {
+		t.Error("empty instance type: want an error, got nil")
+	}
+}
+
+// instanceEC2 describes one instance and answers the limits query from n.
+type instanceEC2 struct {
+	*networkLimitsEC2
+	instanceType string
+	vcpu         int
+}
+
+func (e *instanceEC2) DescribeInstances([]string) (*zecApi.DescribeInstancesResponse, error) {
+	return &zecApi.DescribeInstancesResponse{Response: &zecApi.DescribeInstancesResponseParams{
+		DataSet: []*zecApi.InstanceInfo{{InstanceType: &e.instanceType, Cpu: &e.vcpu}},
+	}}, nil
+}
+
+// GetInstanceLimit carries the source through, so callers can tell a fallback
+// from a platform answer.
+func TestGetInstanceLimitReportsSource(t *testing.T) {
+	fake := &instanceEC2{networkLimitsEC2: &networkLimitsEC2{err: errAPI}, instanceType: "z2a.cpu.16", vcpu: 16}
+	api := &ZecAPIImpl{
+		ec2Client:              fake,
+		InstanceMetadataGetter: &InstanceMetadata{InstanceId: "i-test"},
+		limits:                 &limitProvider{cache: newLimitCache(), fetch: func(_ context.Context, typ string) (InstanceLimitsAttr, error) { return fetchNetworkLimits(fake, typ) }},
+	}
+
+	l, err := api.GetInstanceLimit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Source != LimitFromDefault || l.ENIQuota != 4 || l.IPv4MaxPerENI != 30 || l.SourceCause == nil {
+		t.Fatalf("got %s source %s cause %v; want the 16 vCPU default", l, l.Source, l.SourceCause)
+	}
+
+	fake.err, fake.resp = nil, limitsResp(limitItem("z2a.cpu.16", new(6), new(30)))
+	l, err = api.GetInstanceLimit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Source != LimitFromPlatform || l.ENIQuota != 6 {
+		t.Fatalf("got %s source %s; want the platform answer", l, l.Source)
 	}
 }
